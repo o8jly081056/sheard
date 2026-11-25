@@ -553,7 +553,7 @@ const gearBtn = () => `<button class="icon-btn" data-act="menu" aria-label="設�
 /* ================= 畫面 ================= */
 // 回到上一頁時恢復原本的捲動位置；返回手勢拖動時，底下要顯示上一頁的畫面
 let baseY = 0, baseSnap = null, viewShown = false;
-const APP_VER = 'v100';
+const APP_VER = 'v101';
 const pageY = () => Math.max(window.scrollY || 0, document.scrollingElement?.scrollTop || 0, document.body.scrollTop || 0);
 function onPageScroll() {
   const y = pageY();
@@ -877,7 +877,7 @@ function renderLib(app, status = 'heard') {
   list.sort((a, b) => { const r = sdef.cmp(a, b, status) || timeOf(a, status) - timeOf(b, status); return so.desc ? -r : r; });
   remember(list);
   app.innerHTML = `${isH ? '' : `<div class="backbar plain"><button class="back" data-act="back">${I.back}返回</button></div>`}
-    <div class="home-head"><header class="top"><div><h1>${name}</h1>${isH ? (total ? `<button class="sub sub-link" data-act="months">本月統計 ›</button>` : '') : `<div class="sub">${total} 張專輯 · ${artists} 位演出者</div>`}</div>${isH ? gearBtn() : ''}</header></div>
+    <div class="home-head"><header class="top"><div><h1>${name}</h1>${isH ? (total ? `<button class="sub sub-link" data-act="months">每月統計 ›</button>` : '') : `<div class="sub">${total} 張專輯 · ${artists} 位演出者</div>`}</div>${isH ? gearBtn() : ''}</header></div>
     ${total ? `<div class="search-row${isH ? '' : ' under-back'}" style="padding-bottom:10px"><div class="search">${I.search}<input id="lq" type="search" placeholder="在${name}裡搜尋" value="${esc(lqs)}"></div></div>
     ${chipBar('lib', RELEASES, lf)}
     <div class="row-between" style="margin-bottom:12px">
@@ -917,7 +917,7 @@ function openMonths() {
     }
     html += `<div class="mon"><span class="mon-l">${mo} 月</span><div class="mon-b"><i style="width:${n / max * 100}%"></i></div><span class="mon-n${n ? '' : ' muted'}">${n}</span></div>`;
   }
-  $('#sheet').innerHTML = `<div class="grab"></div><div class="sort-sheet"><div class="sort-h">每月聽幾張專輯</div>${html}</div>`;
+  $('#sheet').innerHTML = `<div class="grab"></div><div class="sort-sheet"><div class="sort-h">每月統計</div>${html}</div>`;
   showSheet();
 }
 
