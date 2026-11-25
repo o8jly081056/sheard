@@ -553,7 +553,7 @@ const gearBtn = () => `<button class="icon-btn" data-act="menu" aria-label="設�
 /* ================= 畫面 ================= */
 // 回到上一頁時恢復原本的捲動位置；返回手勢拖動時，底下要顯示上一頁的畫面
 let baseY = 0, baseSnap = null, viewShown = false;
-const APP_VER = 'v98';
+const APP_VER = 'v99';
 const pageY = () => Math.max(window.scrollY || 0, document.scrollingElement?.scrollTop || 0, document.body.scrollTop || 0);
 function onPageScroll() {
   const y = pageY();
@@ -869,7 +869,7 @@ const libF = st => st === 'archived' ? state.archFilter : state.libFilter;
 function renderLib(app, status = 'heard') {
   const isH = status === 'heard', name = isH ? '已聽過' : '已封存';
   let list = myAlbums().filter(a => a.status === status);
-  const total = list.length, artists = new Set(list.map(a => norm(a.artist))).size, nAlb = list.filter(a => inGroup(a, 'Album')).length, nSgl = list.filter(a => inGroup(a, 'SingleEP')).length;
+  const total = list.length, artists = new Set(list.map(a => norm(a.artist))).size;
   const lf = libF(status), lqs = libQ(status), vk = isH ? 'heard' : 'archive';
   if (lf) list = list.filter(a => inGroup(a, lf));
   if (lqs) { const q = lqs.toLowerCase(); list = list.filter(a => (a.title + ' ' + a.artist).toLowerCase().includes(q)); }
@@ -877,7 +877,7 @@ function renderLib(app, status = 'heard') {
   list.sort((a, b) => { const r = sdef.cmp(a, b, status) || timeOf(a, status) - timeOf(b, status); return so.desc ? -r : r; });
   remember(list);
   app.innerHTML = `${isH ? '' : `<div class="backbar plain"><button class="back" data-act="back">${I.back}返回</button></div>`}
-    <div class="home-head"><header class="top"><div><h1>${name}</h1><div class="sub">${nAlb} 張專輯 · ${nSgl} 張單曲和迷你專輯 · ${artists} 位演出者</div>${isH && total ? `<button class="sub-link" data-act="months">本月聽了 ${monthCounts().now} 張專輯 ›</button>` : ''}</div>${isH ? gearBtn() : ''}</header></div>
+    <div class="home-head"><header class="top"><div><h1>${name}</h1>${isH ? (total ? `<button class="sub sub-link" data-act="months">本月聽了 ${monthCounts().now} 張專輯 ›</button>` : '') : `<div class="sub">${total} 張專輯 · ${artists} 位演出者</div>`}</div>${isH ? gearBtn() : ''}</header></div>
     ${total ? `<div class="search-row${isH ? '' : ' under-back'}" style="padding-bottom:10px"><div class="search">${I.search}<input id="lq" type="search" placeholder="在${name}裡搜尋" value="${esc(lqs)}"></div></div>
     ${chipBar('lib', RELEASES, lf)}
     <div class="row-between" style="margin-bottom:12px">
