@@ -253,10 +253,12 @@ async function artistAlbums(id, name, onPage, groups = 'album,single') {
           if (off === 0 && mk && !/限制|上限|拒絕|過期|尚未|回應|連不上/.test(e.message)) { mk = ''; off -= 10; continue; }
           apiErr = e; break;
         }
-        const items = (j?.items || []).filter(Boolean);
-        if (off === 0 && mk && !items.length) { mk = ''; off -= 10; continue; }
+        const items = (j?.items || []).filter(Boolean), tot = j?.total ?? 0;
+        if (off === 0 && mk && !items.length && !tot) { mk = ''; off -= 10; continue; }
         out.push(...items); st.pages++; st.api += items.length; if (off === 0) st.total = j?.total ?? null;
-        if (!j?.next || !items.length) break;
+        // Spotify 會把這個地區不能聽的作品從頁面裡拿掉，所以某一頁可能不滿 10 張、甚至是空的，但後面還有；
+        // 以前遇到空頁就停，排在最後面的單曲和迷你專輯就會漏掉 → 改成照 total 翻到底
+        if (off + 10 >= tot && !j?.next) break;
         if (onPage) onPage(finish());
         if (net) await sleep(1500);   // 翻頁放慢，避免短時間太多請求被 Spotify 限流
       }
@@ -553,7 +555,7 @@ const gearBtn = () => `<button class="icon-btn" data-act="menu" aria-label="設�
 /* ================= 畫面 ================= */
 // 回到上一頁時恢復原本的捲動位置；返回手勢拖動時，底下要顯示上一頁的畫面
 let baseY = 0, baseSnap = null, viewShown = false;
-const APP_VER = 'v101';
+const APP_VER = 'v102';
 const pageY = () => Math.max(window.scrollY || 0, document.scrollingElement?.scrollTop || 0, document.body.scrollTop || 0);
 function onPageScroll() {
   const y = pageY();
@@ -1169,6 +1171,13 @@ if (!localStorage.getItem('heard.atRecheck89')) {
   Object.values(artistTotals).forEach(c => { c.at = 0; if (c.list?.length) c.keys = c.list.map(albumKey); });
   try { localStorage.setItem(AT_KEY, JSON.stringify(artistTotals)); localStorage.setItem('heard.atRecheck89', '1'); } catch (e) {}
 }
+// v102：以前翻頁遇到空頁就停，很多演出者的單曲和迷你專輯沒抓完 → 每一位（不管有沒有聽完）都標成要重新檢查。
+// 重新檢查不受每次打開的名額限制，但一次只抓一位、每位之間隔 10 秒；被 Spotify 擋就等，下次打開 App 會接著做
+if (!localStorage.getItem('heard.atRecheck102')) {
+  Object.values(artistTotals).forEach(c => { c.rc = 1; });
+  try { localStorage.setItem(AT_KEY, JSON.stringify(artistTotals)); localStorage.setItem('heard.atRecheck102', '1'); } catch (e) {}
+}
+const needCheck = c => atStale(c) || !!c?.rc;
 // 新作品提醒：重新抓到完整清單時，比上次多出來（而且還沒聽過）的作品；打開該演出者頁就清掉
 const NW_KEY = 'heard.newWorks';
 let newWorks = (() => { try { return JSON.parse(localStorage.getItem(NW_KEY)) || {}; } catch (e) { return {}; } })();
@@ -1176,7 +1185,7 @@ const saveNewWorks = () => { try { localStorage.setItem(NW_KEY, JSON.stringify(n
 const newCount = name => (newWorks[norm(name)] || []).filter(k => !isDone(statusOf(k))).length;
 function setArtistTotal(name, id, albums, img) {
   const prev = artistTotals[norm(name)];
-  if (prev?.src === 'api' && prev.list?.length && prev.id === id && (albums.src || 'api') === 'api') {
+  if (prev?.src === 'api' && !prev.rc && prev.list?.length && prev.id === id && (albums.src || 'api') === 'api') {
     const had = new Set(prev.list.map(a => a.spotifyId || a.id));
     const added = albums.filter(a => !had.has(a.spotifyId || a.id)).map(albumKey).filter(k => !isDone(statusOf(k)));
     if (added.length) {
@@ -1214,8 +1223,8 @@ function artistProgress(name) {
 const atQueue = new Set(); let atRunning = 0, atRenderT = null, atDone = 0, atLimit = 8, atGap = 10000;
 function queueArtistTotal(name, id) {
   const c = artistTotals[norm(name)];
-  if (!spOn() || (c && !atStale(c) && c.img !== undefined && !freshKeys.has(name))) return;
-  if (!c?.keys?.length) {           // 還沒有進度的排最前面，而且不受每次打開的名額限制
+  if (!spOn() || (c && !needCheck(c) && c.img !== undefined && !freshKeys.has(name))) return;
+  if (!c?.keys?.length || c.rc) {           // 還沒有進度的排最前面，而且不受每次打開的名額限制
     if (atQueue.has(name) && atQueue.values().next().value === name) return;
     const rest = [...atQueue].filter(n => n !== name); atQueue.clear(); atQueue.add(name); rest.forEach(n => atQueue.add(n));
   } else if (atQueue.has(name)) return;
@@ -1234,7 +1243,8 @@ async function pumpArtistTotals() {
   const cw = cooldownLeft('artists');
   if (cw) { pumpLater(cw * 1000 + 500); return; }
   const nextName = atQueue.values().next().value;
-  if (atDone >= atLimit && artistTotals[norm(nextName)]?.keys?.length) return;   // 名額只限制「已有進度、重新檢查」的
+  const nc = artistTotals[norm(nextName)];
+  if (atDone >= atLimit && nc?.keys?.length && !nc.rc) return;   // 名額只限制「已有進度、重新檢查」的
   if (discBusy) { pumpLater(atGap); return; }
   while (atRunning < 1 && atQueue.size) {
     atDone++;
@@ -1315,7 +1325,7 @@ function renderArtists(app) {
   // 進度相同時，一律依筆畫由少到多（數字 → 英文 → 中文），不受反轉影響
   list.sort((a, b) => { const r = sdef.cmp(a, b); return r ? (so.desc ? -r : r) : colStroke.compare(a.name, b.name); });
   app.innerHTML = `
-    <div class="home-head"><header class="top"><div><h1>演出者</h1>${all.length ? `<div class="sub">${all.length} 位演出者${artRefresh ? ` · 更新中 ${artRefresh.done}/${artRefresh.total}` : ''}</div>` : ''}</div>${gearBtn()}</header></div>
+    <div class="home-head"><header class="top"><div><h1>演出者</h1>${all.length ? `<div class="sub">${all.length} 位演出者${artRefresh ? ` · 更新中 ${artRefresh.done}/${artRefresh.total}` : (() => { const n = all.filter(x => artistTotals[norm(x.name)]?.rc).length; return n && spOn() ? ` · 重新檢查作品中，剩 ${n} 位` : ''; })()}</div>` : ''}</div>${gearBtn()}</header></div>
     ${all.length ? `<div class="search-row" style="padding-bottom:10px"><div class="search">${I.search}<input id="aq" type="search" placeholder="在演出者裡搜尋" value="${esc(state.artQ)}"></div></div>` : ''}
     ${all.length ? `${chipBar('done', [['done', '已聽完'], ['undone', '未聽完']], df || null, 'margin-bottom:10px')}` : ''}
     ${all.length ? `<div class="row-between" style="margin-bottom:12px">
@@ -1324,7 +1334,7 @@ function renderArtists(app) {
     </div>` : ''}
     ${list.length && viewOf('artists') === 'grid' ? `<div class="grid small artist-grid">${list.map(x => {
       const ce = artistTotals[norm(x.name)], c = ce?.img || x.heard[0]?.cover || '', pg = x.pg;
-      if (!pg || atStale(ce) || ce.img === undefined) queueArtistTotal(x.name);
+      if (!pg || needCheck(ce) || ce.img === undefined) queueArtistTotal(x.name);
       return `<button class="acard" data-artist="${x.id}" data-name="${esc(x.name)}">
         <div class="acard-av">${c ? `<img loading="lazy" src="${esc(c)}" alt="">` : `<span>${esc(x.name[0])}</span>`}</div>
         <div class="acard-n">${newCount(x.name) ? '<i class="new-dot"></i>' : ''}${esc(x.name)}</div>
@@ -1334,7 +1344,7 @@ function renderArtists(app) {
       const c = artistTotals[norm(x.name)]?.img || x.heard[0]?.cover || '';
       const pg = x.pg;
       const ce = artistTotals[norm(x.name)];
-      if (!pg || atStale(ce) || ce.img === undefined) queueArtistTotal(x.name);
+      if (!pg || needCheck(ce) || ce.img === undefined) queueArtistTotal(x.name);
       return `<button class="li" data-artist="${x.id}" data-name="${esc(x.name)}">
         <div class="av">${c ? `<img src="${esc(c)}" alt="">` : esc(x.name[0])}</div>
         <div class="grow"><div class="row-between"><div class="name">${newCount(x.name) ? '<i class="new-dot"></i>' : ''}${esc(x.name)}</div><b class="pct${pg ? '' : ' muted'}">${pg ? pg.pct + '%' : '—'}</b></div>
@@ -1397,7 +1407,7 @@ async function renderArtist(app) {
     if (!isSpId(v.id) && isSpId(ac.id)) v.id = ac.id;
     artistLoads.unshift({ name: v.name, at: new Date().toLocaleTimeString('zh-TW', { hour12: false }), from: 'cache', n: v.albums.length, age: Math.round((Date.now() - ac.at) / 60000) + ' 分鐘前' });
     artistLoads.length = Math.min(artistLoads.length, 8); saveLoads();
-    if ((atStale(ac) || ac.src === 'search') && spOn() && isSpId(v.id) && !spBlocked() && !cooldownLeft('artists')) bgRefreshArtist(v);
+    if ((needCheck(ac) || ac.src === 'search') && spOn() && isSpId(v.id) && !spBlocked() && !cooldownLeft('artists')) bgRefreshArtist(v);
   }
   if (!v.albums) {
     v.fresh = false;
