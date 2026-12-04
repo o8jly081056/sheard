@@ -244,23 +244,31 @@ async function artistAlbums(id, name, onPage, groups = 'album,single') {
     let viaApi = !cooldownLeft('artists'), apiErr = null;
     if (viaApi) {
       let mk = '&market=from_token';
+      // Spotify 的已知問題：一次要「專輯,單曲」兩種時，翻頁會漏掉作品（尤其排在後面的單曲和迷你專輯）。
+      // 所以每一種分開抓、各自翻到底，再合在一起
+      const gl = groups.split(',');
+      for (let gi = 0; gi < gl.length && !apiErr; gi++) {
+      const grp = gl[gi];
+      if (gi) await sleep(1500);
       for (let off = 0; off < 2000; off += 10) {
-        const path = `/artists/${id}/albums?include_groups=${groups}${mk}&limit=10&offset=${off}`;
+        const path = `/artists/${id}/albums?include_groups=${grp}${mk}&limit=10&offset=${off}`;
         const net = !isFresh(path);
         let j;
         try { j = await spCached(path); }
         catch (e) {
-          if (off === 0 && mk && !/限制|上限|拒絕|過期|尚未|回應|連不上/.test(e.message)) { mk = ''; off -= 10; continue; }
+          if (gi === 0 && off === 0 && mk && !/限制|上限|拒絕|過期|尚未|回應|連不上/.test(e.message)) { mk = ''; off -= 10; continue; }
           apiErr = e; break;
         }
         const items = (j?.items || []).filter(Boolean), tot = j?.total ?? 0;
-        if (off === 0 && mk && !items.length && !tot) { mk = ''; off -= 10; continue; }
-        out.push(...items); st.pages++; st.api += items.length; if (off === 0) st.total = j?.total ?? null;
+        if (gi === 0 && off === 0 && mk && !items.length && !tot) { mk = ''; off -= 10; continue; }
+        items.forEach(al => { if (!al.album_group) al.album_group = grp; });
+        out.push(...items); st.pages++; st.api += items.length; if (off === 0) st.total = (st.total || 0) + (j?.total ?? 0);
         // Spotify 會把這個地區不能聽的作品從頁面裡拿掉，所以某一頁可能不滿 10 張、甚至是空的，但後面還有；
         // 以前遇到空頁就停，排在最後面的單曲和迷你專輯就會漏掉 → 改成照 total 翻到底
         if (off + 10 >= tot && !j?.next) break;
         if (onPage) onPage(finish());
         if (net) await sleep(1500);   // 翻頁放慢，避免短時間太多請求被 Spotify 限流
+      }
       }
       if (!apiErr && out.length) return logDisc(st, out, Object.assign(finish(), { src: 'api' }), apiErr);   // 完整清單；回傳空的才改用搜尋
     }
@@ -555,7 +563,7 @@ const gearBtn = () => `<button class="icon-btn" data-act="menu" aria-label="設�
 /* ================= 畫面 ================= */
 // 回到上一頁時恢復原本的捲動位置；返回手勢拖動時，底下要顯示上一頁的畫面
 let baseY = 0, baseSnap = null, viewShown = false;
-const APP_VER = 'v102';
+const APP_VER = 'v103';
 const pageY = () => Math.max(window.scrollY || 0, document.scrollingElement?.scrollTop || 0, document.body.scrollTop || 0);
 function onPageScroll() {
   const y = pageY();
@@ -1173,9 +1181,10 @@ if (!localStorage.getItem('heard.atRecheck89')) {
 }
 // v102：以前翻頁遇到空頁就停，很多演出者的單曲和迷你專輯沒抓完 → 每一位（不管有沒有聽完）都標成要重新檢查。
 // 重新檢查不受每次打開的名額限制，但一次只抓一位、每位之間隔 10 秒；被 Spotify 擋就等，下次打開 App 會接著做
-if (!localStorage.getItem('heard.atRecheck102')) {
+// v103：再全部重新檢查一次，改成「專輯」「單曲」分開抓（合在一起抓時 Spotify 翻頁會漏）
+if (!localStorage.getItem('heard.atRecheck103')) {
   Object.values(artistTotals).forEach(c => { c.rc = 1; });
-  try { localStorage.setItem(AT_KEY, JSON.stringify(artistTotals)); localStorage.setItem('heard.atRecheck102', '1'); } catch (e) {}
+  try { localStorage.setItem(AT_KEY, JSON.stringify(artistTotals)); localStorage.setItem('heard.atRecheck103', '1'); localStorage.setItem('heard.atRecheck102', '1'); } catch (e) {}
 }
 const needCheck = c => atStale(c) || !!c?.rc;
 // 新作品提醒：重新抓到完整清單時，比上次多出來（而且還沒聽過）的作品；打開該演出者頁就清掉
