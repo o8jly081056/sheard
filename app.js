@@ -572,7 +572,7 @@ const gearBtn = () => `<button class="icon-btn" data-act="menu" aria-label="設�
 /* ================= 畫面 ================= */
 // 回到上一頁時恢復原本的捲動位置；返回手勢拖動時，底下要顯示上一頁的畫面
 let baseY = 0, baseSnap = null, viewShown = false;
-const APP_VER = 'v108';
+const APP_VER = 'v109';
 const pageY = () => Math.max(window.scrollY || 0, document.scrollingElement?.scrollTop || 0, document.body.scrollTop || 0);
 function onPageScroll() {
   const y = pageY();
@@ -896,7 +896,7 @@ async function doSearch(q) {
 /* ---------- 已聽過 ---------- */
 // 已聽過頁與封存頁共用：各自有搜尋字、篩選、排序、檢視方式
 // 排序設定的對象：封存頁是 'archived'，其他就是目前的 tab
-const libSt = () => state.view?.type === 'archive' ? 'archived' : state.tab;
+const libSt = () => state.view?.type === 'archive' ? 'archived' : state.tab === 'playlists' && !state.view ? 'plists' : state.tab;
 const libQ = st => st === 'archived' ? state.archQ : state.libQ;
 const libF = st => st === 'archived' ? state.archFilter : state.libFilter;
 function renderLib(app, status = 'heard') {
@@ -991,7 +991,13 @@ const PL_SORTS = {
   artist: { label: () => '演出者',   dirs: ['少 → 多', '多 → 少'], def: false, cmp: (a, b) => colStroke.compare(a.artists, b.artists) || colStroke.compare(a.album, b.album) },
   album:  { label: () => '專輯',     dirs: ['少 → 多', '多 → 少'], def: false, cmp: (a, b) => colStroke.compare(a.album, b.album) }
 };
-const sortsFor = st => st === 'artists' ? ARTIST_SORTS : st === 'playlists' ? PL_SORTS : SORTS;
+// 清單分頁（加入的清單列表）的排序；置頂的清單永遠排在最上面
+const PLS_SORTS = {
+  time:  { label: () => '最近新增', dirs: ['舊 → 新', '新 → 舊'], def: true,  cmp: (a, b) => (a.at || 0) - (b.at || 0) },
+  name:  { label: () => '清單',     dirs: ['少 → 多', '多 → 少'], def: false, cmp: (a, b) => colStroke.compare(a.name, b.name) },
+  count: { label: () => '歌曲數',   dirs: ['少 → 多', '多 → 少'], def: true,  cmp: (a, b) => (a.n ?? -1) - (b.n ?? -1) }
+};
+const sortsFor = st => st === 'artists' ? ARTIST_SORTS : st === 'playlists' ? PL_SORTS : st === 'plists' ? PLS_SORTS : SORTS;
 function sortOf(st) {
   db.settings.sort ??= {};
   const s = db.settings.sort[st], S = sortsFor(st);
@@ -1686,15 +1692,37 @@ async function checkSaved(tracks) {
 const plTracksTotal = p => p?.tracks?.total ?? p?.items?.total ?? null;
 const plImg = p => p?.images?.[p.images.length - 1]?.url || p?.images?.[0]?.url || '';
 let meId = null;
+const pinIc = '<svg class="pin-ic" width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 2.5 21.5 8.5 19.4 9.3 15.9 12.8 16.4 18 14.8 19.6 10.6 15.4 4.6 21.4 2.6 21.4 2.6 19.4 8.6 13.4 4.4 9.2 6 7.6 11.2 8.1 14.7 4.6z"/></svg>';
 function renderPlaylists(app) {
+  let list = myPls.map((p, i) => ({ ...p, at: p.at || i + 1 }));
+  if (state.plQ) { const q = state.plQ.toLowerCase(); list = list.filter(p => p.name.toLowerCase().includes(q)); }
+  const so = sortOf('plists'), sdef = PLS_SORTS[so.key];
+  // 置頂的排最上面（依置頂的先後），其餘照選的排序；相同時依筆畫
+  list.sort((a, b) => {
+    if (!!a.pin !== !!b.pin) return a.pin ? -1 : 1;
+    if (a.pin) return a.pin - b.pin;
+    const r = sdef.cmp(a, b); return r ? (so.desc ? -r : r) : colStroke.compare(a.name, b.name);
+  });
+  const sub = p => `${p.n != null ? p.n + ' 首' : '清單'}`;
+  const add = `<button class="archive-link" data-act="plPick">${I.plus} 加入清單</button>`;
   app.innerHTML = `<div class="home-head"><header class="top"><div><h1>清單</h1>${myPls.length ? `<div class="sub">${myPls.length} 份清單</div>` : ''}</div>${gearBtn()}</header></div>
     ${!spOn() ? '<div class="empty"><b>先連結 Spotify</b>連結後就能把你的 Spotify 清單加進來</div>'
-    : `${myPls.length ? `<div class="list">${myPls.map(p => `<button class="li" data-act="plOpen" data-id="${esc(p.id)}">
-        <div class="av sq">${p.img ? `<img src="${esc(p.img)}" alt="">` : '♪'}</div>
-        <div class="grow"><div class="name">${esc(p.name)}</div><div class="muted small">${p.n != null ? p.n + ' 首' : '清單'}</div></div>
-        <span class="muted">›</span></button>`).join('')}</div>`
-      : '<div class="empty"><b>還沒有加入清單</b>從你的 Spotify 清單裡挑想看的加進來</div>'}
-      <button class="btn add-pl" data-act="plPick">${I.plus || '＋'} 加入清單</button>`}`;
+    : !myPls.length ? `<div class="empty"><b>還沒有加入清單</b>從你的 Spotify 清單裡挑想看的加進來</div>${add}`
+    : `<div class="search-row" style="padding-bottom:10px"><div class="search">${I.search}<input id="pq" type="search" placeholder="在清單裡搜尋" value="${esc(state.plQ || '')}"></div></div>
+      <div class="row-between" style="margin-bottom:12px">
+        <button class="sort-btn" data-act="sortMenu">${I.sort}<span>${sdef.label()}</span></button>
+        <div style="display:flex;gap:6px">${viewBtn('plists', ' style="width:34px;height:34px"')}<button class="icon-btn" data-act="sortFlip" aria-label="反轉順序" style="width:34px;height:34px">${I.flip}</button></div>
+      </div>
+      ${!list.length ? '<div class="empty">沒有符合的清單</div>'
+      : viewOf('plists') === 'grid' ? `<div class="grid small artist-grid">${list.map(p => `<button class="acard" data-act="plOpen" data-id="${esc(p.id)}">
+          <div class="acard-av sq">${p.img ? `<img loading="lazy" src="${esc(p.img)}" alt="">` : '<span>♪</span>'}</div>
+          <div class="acard-n">${p.pin ? pinIc : ''}${esc(p.name)}</div><div class="acard-p muted">${sub(p)}</div></button>`).join('')}</div>`
+      : `<div class="list">${list.map(p => `<button class="li" data-act="plOpen" data-id="${esc(p.id)}">
+          <div class="av sq">${p.img ? `<img src="${esc(p.img)}" alt="">` : '♪'}</div>
+          <div class="grow"><div class="name">${p.pin ? pinIc : ''}${esc(p.name)}</div><div class="muted small">${sub(p)}</div></div>
+          <span class="muted">›</span></button>`).join('')}</div>`}
+      ${add}`}`;
+  const pq = $('#pq'); if (pq) pq.oninput = e => { state.plQ = e.target.value; const pos = e.target.selectionStart; render(); const n = $('#pq'); n.focus(); n.setSelectionRange(pos, pos); };
 }
 async function openPlPicker() {
   state.current = null;
@@ -1731,7 +1759,7 @@ function paintPlPicker() {
 function togglePl(id) {
   const i = myPls.findIndex(p => p.id === id);
   if (i >= 0) myPls.splice(i, 1);
-  else { const p = state.plPick?.find(x => x.id === id); if (!p) return; myPls.push({ id: p.id, name: p.name, img: plImg(p), n: plTracksTotal(p) }); }
+  else { const p = state.plPick?.find(x => x.id === id); if (!p) return; myPls.push({ id: p.id, name: p.name, img: plImg(p), n: plTracksTotal(p), at: Date.now() }); }
   saveMyPls(); paintPlPicker();
   if (state.tab === 'playlists' && !state.view) render();
 }
@@ -1809,42 +1837,59 @@ async function refreshPlaylist(v) {
   await loadPlPage(v, true);
   return v.err || '清單已更新';
 }
+const PLU_KEY = 'heard.plUnheard';
+const plUnheard = () => { try { return localStorage.getItem(PLU_KEY) === '1'; } catch (e) { return false; } };
 function renderPlaylist(app) {
   const v = state.view, p = myPls.find(x => x.id === v.id) || { name: v.name || '清單' };
   if (!v.items) { const c = plData[v.id]; if (c) Object.assign(v, { items: c.items, total: c.total, done: c.done }); else { v.items = []; if (spOn()) loadPlPage(v); } }
-  const so = sortOf('playlists'), sdef = PL_SORTS[so.key], sorted = so.key !== 'custom';
-  if (sorted && !v.done && !v.loading && !v.all && !v.err && spOn()) loadPlAll(v);
-  const list = !sorted ? (so.desc ? [...v.items].reverse() : v.items)
+  // 進度跟演出者頁一樣要整份清單才算得出來：打開就在背景一批一批抓完（每批間隔 0.5 秒）
+  if (!v.done && !v.loading && !v.all && !v.err && spOn() && v.items.length) loadPlAll(v);
+  const so = sortOf('playlists'), sdef = PL_SORTS[so.key], sorted = so.key !== 'custom', uh = plUnheard();
+  const done = t => !!t.key && isDone(statusOf(t.key));
+  let list = !sorted ? (so.desc ? [...v.items].reverse() : v.items)
     : [...v.items].sort((a, b) => { const r = sdef.cmp(a, b) || colStroke.compare(a.name, b.name) || a.i - b.i; return so.desc ? -r : r; });
+  if (uh) list = list.filter(t => !done(t));
+  // 進度：歌所在的專輯標記聽過（含封存）就算聽過這首
+  const heard = v.items.filter(done).length, tot = v.done ? v.items.length : null;
+  const pct = !tot ? 0 : heard >= tot ? 100 : Math.min(99, Math.round(heard / tot * 100));
   const fmt = ms => ms ? `${Math.floor(ms / 60000)}:${String(Math.round(ms / 1000) % 60).padStart(2, '0')}` : '';
+  const acts = (k, s) => `${s !== 'heard' ? `<button class="mini ${s === 'archived' ? 'arch' : ''}" data-arch="${esc(k)}" aria-label="封存">${I.archive}</button>` : ''}
+      <button class="mini ${s === 'heard' ? 'heard' : ''}" data-heard="${esc(k)}" aria-label="已聽過">${I.check}</button>`;
+  const grid = viewOf('pltracks') === 'grid';
   app.innerHTML = `<div class="backbar"><button class="back" data-act="back">${I.back}返回</button></div>
     <div class="artist-hero">
-      <div class="av sq big">${p.img ? `<img src="${esc(p.img)}" alt="">` : ''}</div>
+      <div class="av sq">${p.img ? `<img src="${esc(p.img)}" alt="">` : ''}</div>
       <div style="flex:1;min-width:0"><h2>${esc(p.name)}</h2>
-        <div class="muted small">${v.total ?? p.n ?? '—'} 首</div>
-        <button class="follow-btn on" data-act="plRemove" data-id="${esc(v.id)}">移除</button></div>
+        <div class="row-between"><span class="muted small">聽過 ${heard} / ${tot ?? '—'} 首</span><b style="font-size:18px">${tot ? pct + '%' : '—'}</b></div>
+        <div class="bar"><i style="width:${pct}%"></i></div>
+        <div style="display:flex;gap:8px;align-items:center"><button class="follow-btn on" data-act="plRemove" data-id="${esc(v.id)}">已加入</button>
+          <button class="follow-btn${p.pin ? ' on' : ''}" data-act="plPin" data-id="${esc(v.id)}">${p.pin ? '已置頂' : '置頂'}</button>
+          <button class="sub-link pl-stats" data-act="plStats">演出者統計 ›</button></div>
+      </div>
     </div>
-    ${v.items.length ? `<div class="row-between" style="margin-bottom:8px">
+    <div class="chips" style="margin-bottom:4px"><button class="chip${uh ? ' on' : ''}" data-act="plUnheard">未聽過</button></div>
+    ${v.items.length ? `<div class="row-between" style="margin:8px 0 12px">
       <button class="sort-btn" data-act="sortMenu">${I.sort}<span>${sdef.label()}</span></button>
-      <div style="display:flex;gap:6px"><button class="sort-btn" data-act="plStats">演出者統計</button>
-      <button class="icon-btn" data-act="sortFlip" aria-label="反轉順序" style="width:34px;height:34px">${I.flip}</button></div>
+      <div style="display:flex;gap:6px">${viewBtn('pltracks', ' style="width:34px;height:34px"')}<button class="icon-btn" data-act="sortFlip" aria-label="反轉順序" style="width:34px;height:34px">${I.flip}</button></div>
     </div>` : ''}
-    ${sorted && !v.done && !v.err ? `<div class="muted small" style="padding:0 0 10px">正在載入整份清單才能排序（${v.items.length} / ${v.total ?? '—'} 首）…</div>` : ''}
-    <div class="alist">${list.map((t, i) => {
-      const s = t.key ? statusOf(t.key) : null;
-      return `<div class="arow${t.key ? '' : ' no-open'}"${t.key ? ` data-open="${esc(t.key)}"` : ''}>
-        <span class="arow-no">${i + 1}</span>
+    ${(sorted || uh) && !v.done && !v.err ? `<div class="muted small" style="padding:0 0 10px">正在載入整份清單（${v.items.length} / ${v.total ?? '—'} 首）…</div>` : ''}
+    ${grid ? `<div class="grid small">${list.map(t => { const s = t.key ? statusOf(t.key) : null;
+      return `<div class="card${s === 'archived' ? ' is-arch' : ''}"${t.key ? ` data-open="${esc(t.key)}"` : ''}>
+        <div class="cover">${t.cover ? `<img loading="lazy" src="${esc(t.cover)}" alt="">` : '<div class="ph">♪</div>'}${t.key ? `<div class="acts">${acts(t.key, s)}</div>` : ''}</div>
+        <div class="t">${esc(t.name)}</div><div class="a">${esc(t.artists)}</div></div>`; }).join('')}</div>`
+    : `<div class="alist">${list.map(t => { const s = t.key ? statusOf(t.key) : null;
+      return `<div class="arow${s === 'archived' ? ' is-arch' : ''}"${t.key ? ` data-open="${esc(t.key)}"` : ''}>
+        <span class="arow-no">${t.i + 1}</span>
         <div class="arow-cover">${t.cover ? `<img loading="lazy" src="${esc(t.cover)}" alt="">` : '<div class="ph" style="font-size:20px">♪</div>'}</div>
-        <div class="arow-main"><div class="arow-t">${esc(t.name)}</div><div class="arow-a">${esc(t.artists)}</div></div>
-        ${isDone(s) ? `<span class="pl-heard" aria-label="這張專輯已聽過">${I.check}</span>` : ''}
-        <em class="muted small" style="font-style:normal">${fmt(t.ms)}</em>
-      </div>`; }).join('')}</div>
-    ${v.loading ? '<div class="spinner"></div>' : ''}
-    ${v.err ? `<div class="empty" style="padding:18px 0">載入失敗<br><span class="small">${esc(v.err)}</span><br><button class="btn sm" style="margin-top:12px" data-act="plMore">重試</button></div>`
-      : !v.done && !v.loading && !v.all && !sorted && v.items.length ? '<div id="plMore" class="muted small" style="text-align:center;padding:16px 0">載入更多…</div>' : ''}
+        <div class="arow-main"><div class="arow-t">${esc(t.name)}</div><div class="arow-a">${esc(t.artists)}</div>
+          <div class="arow-m">${esc(t.album || '')}${t.ms ? (t.album ? ' · ' : '') + fmt(t.ms) : ''}</div></div>
+        ${t.key ? `<div class="arow-acts">${acts(t.key, s)}</div>` : ''}
+      </div>`; }).join('')}</div>`}
+    ${uh && v.done && v.items.length && !list.length ? '<div class="empty">全部都聽過了</div>' : ''}
+    ${v.loading && !v.items.length ? '<div class="spinner"></div>' : ''}
+    ${v.err ? `<div class="empty" style="padding:18px 0">${v.items.length ? '還有歌沒載入完' : '載入失敗'}<br><span class="small">${esc(v.err)}</span><br><button class="btn sm" style="margin-top:12px" data-act="plMore">重試</button></div>`
+      : !v.done && v.items.length && !(sorted || uh) ? '<div class="muted small" style="text-align:center;padding:14px 0">載入更多歌曲…</div>' : ''}
     ${v.done && !v.items.length ? '<div class="empty">這份清單沒有歌</div>' : ''}`;
-  const more = $('#plMore');
-  if (more) new IntersectionObserver((es, ob) => { if (es.some(e => e.isIntersecting)) { ob.disconnect(); loadPlPage(v); } }, { rootMargin: '400px' }).observe(more);
 }
 
 function renderSheet() {
@@ -2059,7 +2104,12 @@ document.addEventListener('click', async e => {
     case 'plToggle': return togglePl(d.id);
     case 'plStats': if (state.view?.type === 'playlist') openPlStats(state.view); return;
     case 'plOpen': { const p = myPls.find(x => x.id === d.id); if (!p) return; state.view = { type: 'playlist', id: p.id, name: p.name }; window.scrollTo(0, 0); return render(); }
-    case 'plMore': if (state.view?.type === 'playlist') { state.view.err = ''; loadPlPage(state.view); } return;
+    case 'plMore': if (state.view?.type === 'playlist') { state.view.err = ''; loadPlAll(state.view); render(); } return;
+    case 'plUnheard': { try { localStorage.setItem(PLU_KEY, plUnheard() ? '0' : '1'); } catch (e) {} return render(); }
+    case 'plPin': {
+      const p = myPls.find(x => x.id === d.id); if (!p) return;
+      p.pin = p.pin ? 0 : Date.now(); saveMyPls(); toast(p.pin ? `已置頂「${p.name}」` : `已取消置頂「${p.name}」`); return render();
+    }
     case 'plRemove': {
       const p = myPls.find(x => x.id === d.id); if (!p) return;
       ask({ title: `移除「${p.name}」？`, msg: '只會從 SHeard 拿掉，不會刪除 Spotify 上的清單。', ok: '移除', cancel: '取消' })
