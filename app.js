@@ -572,7 +572,7 @@ const gearBtn = () => `<button class="icon-btn" data-act="menu" aria-label="設�
 /* ================= 畫面 ================= */
 // 回到上一頁時恢復原本的捲動位置；返回手勢拖動時，底下要顯示上一頁的畫面
 let baseY = 0, baseSnap = null, viewShown = false;
-const APP_VER = 'v107';
+const APP_VER = 'v108';
 const pageY = () => Math.max(window.scrollY || 0, document.scrollingElement?.scrollTop || 0, document.body.scrollTop || 0);
 function onPageScroll() {
   const y = pageY();
@@ -1077,7 +1077,8 @@ function goBack() {
   const y = baseSnap?.y || 0;
   state.view = null; render(); window.scrollTo(0, y);
 }
-const TAB_ORDER = ['search', 'artists', 'heard', 'playlists'];
+// 順序：先是找歌聽的地方（首頁、清單），再是聽完的紀錄（演出者進度、已聽過）
+const TAB_ORDER = ['search', 'playlists', 'artists', 'heard'];
 // 每個 tab 記住自己停在哪：所在的頁面（例如某位演出者）、捲動位置、返回時要露出的上一頁
 // 切到別的 tab 再切回來會回到原處；在目前的 tab 再點一次才回到該 tab 的最上層
 const tabMem = {};
