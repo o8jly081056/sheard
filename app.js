@@ -572,7 +572,7 @@ const gearBtn = () => `<button class="icon-btn" data-act="menu" aria-label="設�
 /* ================= 畫面 ================= */
 // 回到上一頁時恢復原本的捲動位置；返回手勢拖動時，底下要顯示上一頁的畫面
 let baseY = 0, baseSnap = null, viewShown = false;
-const APP_VER = 'v113';
+const APP_VER = 'v114';
 const pageY = () => Math.max(window.scrollY || 0, document.scrollingElement?.scrollTop || 0, document.body.scrollTop || 0);
 function onPageScroll() {
   const y = pageY();
@@ -1850,7 +1850,7 @@ function paintPlStats(v) {
   const max = top[0]?.[1] || 1;
   const pct = n => { const x = n / total * 100; return x >= 10 ? Math.round(x) : x.toFixed(1).replace(/\.0$/, ''); };
   el.innerHTML = `<div class="sort-h">演出者統計</div>
-    <div class="muted small" style="padding:0 0 8px">共 ${total} 首 · ${m.size} 位演出者${m.size > 20 ? ' · 列出最多的前 20 位' : ''}</div>
+    <div class="muted small" style="padding:0 0 8px">共 ${total} 首 · ${m.size} 位演出者</div>
     ${top.map(([a, n], i) => `<div class="pls-row"><span class="pls-no">${i + 1}</span>
       <div class="grow"><div class="row-between"><span class="pls-name">${esc(a)}</span><span class="pls-n">${n} 首 · <b>${pct(n)}%</b></span></div>
       <div class="mon-b"><i style="width:${n / max * 100}%"></i></div></div></div>`).join('') || '<div class="empty">這份清單沒有歌</div>'}`;
