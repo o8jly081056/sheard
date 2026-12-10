@@ -563,7 +563,7 @@ const gearBtn = () => `<button class="icon-btn" data-act="menu" aria-label="設�
 /* ================= 畫面 ================= */
 // 回到上一頁時恢復原本的捲動位置；返回手勢拖動時，底下要顯示上一頁的畫面
 let baseY = 0, baseSnap = null, viewShown = false;
-const APP_VER = 'v103';
+const APP_VER = 'v104';
 const pageY = () => Math.max(window.scrollY || 0, document.scrollingElement?.scrollTop || 0, document.body.scrollTop || 0);
 function onPageScroll() {
   const y = pageY();
@@ -1219,11 +1219,18 @@ function rowArtistId(name) {
   Object.values(db.albums).forEach(a => { if (norm(a.artist) === norm(name) && a.artistId) id = a.artistId; });
   return id;
 }
+// 進度用「歌曲數」算：分母＝這位演出者所有專輯、單曲、迷你專輯的歌曲數加總，分子＝標記聽過（含封存）的那幾張的歌曲數
+// 不知道歌曲數的（例如手動新增沒填）當 1 首算
 function statsFor(name, discKeys) {
   const local = myAlbums().filter(a => norm(a.artist) === norm(name));
-  const all = new Set([...discKeys, ...local.map(albumKey)]);
-  const heard = [...all].filter(k => isDone(statusOf(k))).length;
-  return { heard, total: all.size, pct: all.size ? Math.round(heard / all.size * 100) : 0 };
+  const tk = new Map();
+  (artistTotals[norm(name)]?.list || []).forEach(a => tk.set(albumKey(a), a.tracks || 0));
+  local.forEach(a => { const k = albumKey(a); if (!tk.get(k)) tk.set(k, a.tracks || 0); });
+  const n = k => tk.get(k) || 1;
+  const all = [...new Set([...discKeys, ...local.map(albumKey)])];
+  const total = all.reduce((t, k) => t + n(k), 0), heard = all.filter(k => isDone(statusOf(k))).reduce((t, k) => t + n(k), 0);
+  // 沒全部聽完就不會顯示 100%（例如 999/1000 首）
+  return { heard, total, pct: !total ? 0 : heard >= total ? 100 : Math.min(99, Math.round(heard / total * 100)) };
 }
 function artistProgress(name) {
   const c = artistTotals[norm(name)]; if (!c) return null;
@@ -1357,7 +1364,7 @@ function renderArtists(app) {
       return `<button class="li" data-artist="${x.id}" data-name="${esc(x.name)}">
         <div class="av">${c ? `<img src="${esc(c)}" alt="">` : esc(x.name[0])}</div>
         <div class="grow"><div class="row-between"><div class="name">${newCount(x.name) ? '<i class="new-dot"></i>' : ''}${esc(x.name)}</div><b class="pct${pg ? '' : ' muted'}">${pg ? pg.pct + '%' : '—'}</b></div>
-          <div class="muted small">聽過 ${pg ? pg.heard : statsFor(x.name, []).heard} / ${pg ? pg.total : '—'} 張${newCount(x.name) ? ` · <span class="new-txt">${newCount(x.name)} 張新作品</span>` : ''}</div>
+          <div class="muted small">聽過 ${pg ? pg.heard : statsFor(x.name, []).heard} / ${pg ? pg.total : '—'} 首${newCount(x.name) ? ` · <span class="new-txt">${newCount(x.name)} 張新作品</span>` : ''}</div>
           <div class="bar"><i style="width:${pg ? pg.pct : 0}%"></i></div></div>
         <span class="muted">›</span></button>`;
     }).join('')}</div>`
@@ -1475,7 +1482,7 @@ async function renderArtist(app) {
     <div class="artist-hero">
       <div class="av">${cover ? `<img src="${esc(cover)}" alt="">` : ''}</div>
       <div style="flex:1;min-width:0"><h2>${esc(v.name)}</h2>
-        <div class="row-between"><span class="muted small">聽過 ${heard} / ${totalN} 張</span><b style="font-size:18px">${st ? pct + '%' : '—'}</b></div>
+        <div class="row-between"><span class="muted small">聽過 ${heard} / ${totalN} 首</span><b style="font-size:18px">${st ? pct + '%' : '—'}</b></div>
         <div class="bar"><i style="width:${pct}%"></i></div>
         ${(() => { const inList = inArtistList(v.name);
           return `<button class="follow-btn${inList ? ' on' : ''}" data-act="follow">${inList ? '已加入' : '加入'}</button>`; })()}
