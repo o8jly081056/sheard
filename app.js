@@ -572,7 +572,7 @@ const gearBtn = () => `<button class="icon-btn" data-act="menu" aria-label="設�
 /* ================= 畫面 ================= */
 // 回到上一頁時恢復原本的捲動位置；返回手勢拖動時，底下要顯示上一頁的畫面
 let baseY = 0, baseSnap = null, viewShown = false;
-const APP_VER = 'v105';
+const APP_VER = 'v107';
 const pageY = () => Math.max(window.scrollY || 0, document.scrollingElement?.scrollTop || 0, document.body.scrollTop || 0);
 function onPageScroll() {
   const y = pageY();
@@ -983,11 +983,19 @@ const ARTIST_SORTS = {
   pct:  { label: () => '進度', dirs: ['低 → 高', '高 → 低'], def: true,  cmp: (a, b) => (a.pg ? a.pg.pct : -1) - (b.pg ? b.pg.pct : -1) },
   name: { label: () => '演出者',     dirs: ['少 → 多', '多 → 少'], def: false, cmp: (a, b) => colStroke.compare(a.name, b.name) }
 };
-const sortsFor = st => st === 'artists' ? ARTIST_SORTS : SORTS;
+// 清單裡的歌：預設照 Spotify 上的順序；其他排序跟其他分頁同一套規則（筆畫、英文／數字在前），相同時再比歌名
+const PL_SORTS = {
+  custom: { label: () => '自訂順序', dirs: ['原本順序', '倒過來'], def: false, cmp: (a, b) => a.i - b.i },
+  time:   { label: () => '最近新增', dirs: ['舊 → 新', '新 → 舊'], def: true,  cmp: (a, b) => (a.added || 0) - (b.added || 0) },
+  title:  { label: () => '歌名',     dirs: ['少 → 多', '多 → 少'], def: false, cmp: (a, b) => colStroke.compare(a.name, b.name) },
+  artist: { label: () => '演出者',   dirs: ['少 → 多', '多 → 少'], def: false, cmp: (a, b) => colStroke.compare(a.artists, b.artists) || colStroke.compare(a.album, b.album) },
+  album:  { label: () => '專輯',     dirs: ['少 → 多', '多 → 少'], def: false, cmp: (a, b) => colStroke.compare(a.album, b.album) }
+};
+const sortsFor = st => st === 'artists' ? ARTIST_SORTS : st === 'playlists' ? PL_SORTS : SORTS;
 function sortOf(st) {
   db.settings.sort ??= {};
   const s = db.settings.sort[st], S = sortsFor(st);
-  return s && S[s.key] ? s : (st === 'artists' ? { key: 'pct', desc: true } : { key: 'time', desc: true });
+  return s && S[s.key] ? s : (st === 'artists' ? { key: 'pct', desc: true } : st === 'playlists' ? { key: 'custom', desc: false } : { key: 'time', desc: true });
 }
 function setSort(st, key) {
   const cur = sortOf(st);
@@ -1738,8 +1746,8 @@ async function loadPlPage(v, fresh) {
       const tr = it?.item || it?.track; if (!tr || tr.type === 'episode') return;
       const al = tr.album?.id ? fromSpotify(tr.album) : null;
       if (al) remember([al]);
-      v.items.push({ id: tr.id || '', name: tr.name || '', artists: (tr.artists || []).map(a => a.name).join('、'), ms: tr.duration_ms || 0,
-        cover: al?.cover || '', key: al ? albumKey(al) : '' });
+      v.items.push({ i: v.items.length, id: tr.id || '', name: tr.name || '', artists: (tr.artists || []).map(a => a.name).join('、'), arr: (tr.artists || []).map(a => a.name).filter(Boolean), ms: tr.duration_ms || 0,
+        album: tr.album?.name || '', added: Date.parse(it.added_at || '') || 0, cover: al?.cover || '', key: al ? albumKey(al) : '' });
     });
     if (j?.total != null) v.total = j.total;
     v.done = !j?.next || !(j?.items || []).length;
@@ -1748,18 +1756,65 @@ async function loadPlPage(v, fresh) {
     if (p && v.total != null && p.n !== v.total) { p.n = v.total; saveMyPls(); }
   } catch (e) { v.err = e.message || '載入失敗'; }
   v.loading = false;
+  plData[v.id] = { items: v.items, total: v.total, done: v.done };
+  if (state.view === v && !$('#sheet.show') && !v.all) render();
+}
+// 這次打開 App 期間抓過的清單內容（換頁回來不用重抓）
+const plData = {};
+// 要排序就得先有整份清單：一批一批抓完（每批之間隔 0.5 秒，避免被 Spotify 限流），每 5 批更新一次畫面
+async function loadPlAll(v) {
+  if (v.all || v.done) return;
+  v.all = true;
+  for (let n = 1; !v.done && !v.err && state.view === v; n++) {
+    await loadPlPage(v);
+    if (state.plStats === v) paintPlStats(v);
+    if (n % 5 === 0 && state.view === v && !$('#sheet.show')) render();
+    if (!v.done) await sleep(500);
+  }
+  v.all = false;
+  if (state.plStats === v) paintPlStats(v);
   if (state.view === v && !$('#sheet.show')) render();
+}
+// 演出者統計：整份清單裡每位演出者有幾首、佔幾 %，列最多的前 20 名
+// 合作的歌（好幾位演出者）每一位都各算一首，所以百分比加起來可能超過 100%
+function openPlStats(v) {
+  state.current = null; state.plStats = v;
+  $('#sheet').innerHTML = '<div class="grab"></div><div class="sort-sheet" id="plStats"></div>';
+  paintPlStats(v); showSheet();
+  if (!v.done && !v.all && spOn()) loadPlAll(v);
+}
+function paintPlStats(v) {
+  const el = $('#plStats'); if (!el) return;   // 面板換成別的內容就不畫
+  if (!v.done) {
+    el.innerHTML = `<div class="sort-h">演出者統計</div>${v.err ? `<div class="empty">載入失敗<br><span class="small">${esc(v.err)}</span></div>`
+      : `<div class="muted small" style="padding:4px 0 12px">要先載入整份清單才能統計（${v.items.length} / ${v.total ?? '—'} 首）…</div><div class="spinner"></div>`}`;
+    return;
+  }
+  const total = v.items.length, m = new Map();
+  v.items.forEach(t => (t.arr?.length ? t.arr : [t.artists || '未知']).forEach(a => m.set(a, (m.get(a) || 0) + 1)));
+  const top = [...m.entries()].sort((a, b) => b[1] - a[1] || colStroke.compare(a[0], b[0])).slice(0, 20);
+  const max = top[0]?.[1] || 1;
+  const pct = n => { const x = n / total * 100; return x >= 10 ? Math.round(x) : x.toFixed(1).replace(/\.0$/, ''); };
+  el.innerHTML = `<div class="sort-h">演出者統計</div>
+    <div class="muted small" style="padding:0 0 8px">共 ${total} 首 · ${m.size} 位演出者${m.size > 20 ? ' · 列出最多的前 20 位' : ''}</div>
+    ${top.map(([a, n], i) => `<div class="pls-row"><span class="pls-no">${i + 1}</span>
+      <div class="grow"><div class="row-between"><span class="pls-name">${esc(a)}</span><span class="pls-n">${n} 首 · <b>${pct(n)}%</b></span></div>
+      <div class="mon-b"><i style="width:${n / max * 100}%"></i></div></div></div>`).join('') || '<div class="empty">這份清單沒有歌</div>'}`;
 }
 async function refreshPlaylist(v) {
   if (!spOn()) return '尚未連結 Spotify';
   for (let o = 0; o < v.items.length + 50; o += 50) { const p = `/playlists/${v.id}/items?limit=50&offset=${o}`; cache.delete(p); delete pcache[p]; }
-  v.items = []; v.done = false; v.total = null;
+  v.items = []; v.done = false; v.total = null; delete plData[v.id];
   await loadPlPage(v, true);
   return v.err || '清單已更新';
 }
 function renderPlaylist(app) {
   const v = state.view, p = myPls.find(x => x.id === v.id) || { name: v.name || '清單' };
-  if (!v.items) { v.items = []; if (spOn()) loadPlPage(v); }
+  if (!v.items) { const c = plData[v.id]; if (c) Object.assign(v, { items: c.items, total: c.total, done: c.done }); else { v.items = []; if (spOn()) loadPlPage(v); } }
+  const so = sortOf('playlists'), sdef = PL_SORTS[so.key], sorted = so.key !== 'custom';
+  if (sorted && !v.done && !v.loading && !v.all && !v.err && spOn()) loadPlAll(v);
+  const list = !sorted ? (so.desc ? [...v.items].reverse() : v.items)
+    : [...v.items].sort((a, b) => { const r = sdef.cmp(a, b) || colStroke.compare(a.name, b.name) || a.i - b.i; return so.desc ? -r : r; });
   const fmt = ms => ms ? `${Math.floor(ms / 60000)}:${String(Math.round(ms / 1000) % 60).padStart(2, '0')}` : '';
   app.innerHTML = `<div class="backbar"><button class="back" data-act="back">${I.back}返回</button></div>
     <div class="artist-hero">
@@ -1768,7 +1823,13 @@ function renderPlaylist(app) {
         <div class="muted small">${v.total ?? p.n ?? '—'} 首</div>
         <button class="follow-btn on" data-act="plRemove" data-id="${esc(v.id)}">移除</button></div>
     </div>
-    <div class="alist">${v.items.map((t, i) => {
+    ${v.items.length ? `<div class="row-between" style="margin-bottom:8px">
+      <button class="sort-btn" data-act="sortMenu">${I.sort}<span>${sdef.label()}</span></button>
+      <div style="display:flex;gap:6px"><button class="sort-btn" data-act="plStats">演出者統計</button>
+      <button class="icon-btn" data-act="sortFlip" aria-label="反轉順序" style="width:34px;height:34px">${I.flip}</button></div>
+    </div>` : ''}
+    ${sorted && !v.done && !v.err ? `<div class="muted small" style="padding:0 0 10px">正在載入整份清單才能排序（${v.items.length} / ${v.total ?? '—'} 首）…</div>` : ''}
+    <div class="alist">${list.map((t, i) => {
       const s = t.key ? statusOf(t.key) : null;
       return `<div class="arow${t.key ? '' : ' no-open'}"${t.key ? ` data-open="${esc(t.key)}"` : ''}>
         <span class="arow-no">${i + 1}</span>
@@ -1779,7 +1840,7 @@ function renderPlaylist(app) {
       </div>`; }).join('')}</div>
     ${v.loading ? '<div class="spinner"></div>' : ''}
     ${v.err ? `<div class="empty" style="padding:18px 0">載入失敗<br><span class="small">${esc(v.err)}</span><br><button class="btn sm" style="margin-top:12px" data-act="plMore">重試</button></div>`
-      : !v.done && !v.loading && v.items.length ? '<div id="plMore" class="muted small" style="text-align:center;padding:16px 0">載入更多…</div>' : ''}
+      : !v.done && !v.loading && !v.all && !sorted && v.items.length ? '<div id="plMore" class="muted small" style="text-align:center;padding:16px 0">載入更多…</div>' : ''}
     ${v.done && !v.items.length ? '<div class="empty">這份清單沒有歌</div>' : ''}`;
   const more = $('#plMore');
   if (more) new IntersectionObserver((es, ob) => { if (es.some(e => e.isIntersecting)) { ob.disconnect(); loadPlPage(v); } }, { rootMargin: '400px' }).observe(more);
@@ -1995,6 +2056,7 @@ document.addEventListener('click', async e => {
     case 'months': return openMonths();
     case 'plPick': if (!spOn()) return toast('請先連結 Spotify'); return openPlPicker();
     case 'plToggle': return togglePl(d.id);
+    case 'plStats': if (state.view?.type === 'playlist') openPlStats(state.view); return;
     case 'plOpen': { const p = myPls.find(x => x.id === d.id); if (!p) return; state.view = { type: 'playlist', id: p.id, name: p.name }; window.scrollTo(0, 0); return render(); }
     case 'plMore': if (state.view?.type === 'playlist') { state.view.err = ''; loadPlPage(state.view); } return;
     case 'plRemove': {
