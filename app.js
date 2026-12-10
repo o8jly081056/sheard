@@ -572,7 +572,7 @@ const gearBtn = () => `<button class="icon-btn" data-act="menu" aria-label="設�
 /* ================= 畫面 ================= */
 // 回到上一頁時恢復原本的捲動位置；返回手勢拖動時，底下要顯示上一頁的畫面
 let baseY = 0, baseSnap = null, viewShown = false;
-const APP_VER = 'v110';
+const APP_VER = 'v111';
 const pageY = () => Math.max(window.scrollY || 0, document.scrollingElement?.scrollTop || 0, document.body.scrollTop || 0);
 function onPageScroll() {
   const y = pageY();
@@ -1867,16 +1867,13 @@ const plUnheard = () => { try { return localStorage.getItem(PLU_KEY) === '1'; } 
 function renderPlaylist(app) {
   const v = state.view, p = myPls.find(x => x.id === v.id) || { name: v.name || '清單' };
   if (!v.items) { const c = plData[v.id]; if (c) Object.assign(v, { items: c.items, total: c.total, done: c.done }); else { v.items = []; if (spOn()) loadPlPage(v); } }
-  // 進度跟演出者頁一樣要整份清單才算得出來：打開就在背景一批一批抓完（每批間隔 0.5 秒）
-  if (!v.done && !v.loading && !v.all && !v.err && spOn() && v.items.length) loadPlAll(v);
+  // 排序或「未聽過」要整份清單：才在背景一批一批抓完（每批間隔 0.5 秒）；平常捲到底才抓下一批
   const so = sortOf('playlists'), sdef = PL_SORTS[so.key], sorted = so.key !== 'custom', uh = plUnheard();
+  if ((sorted || uh) && !v.done && !v.loading && !v.all && !v.err && spOn() && v.items.length) loadPlAll(v);
   const done = t => !!t.key && isDone(statusOf(t.key));
   let list = !sorted ? (so.desc ? [...v.items].reverse() : v.items)
     : [...v.items].sort((a, b) => { const r = sdef.cmp(a, b) || colStroke.compare(a.name, b.name) || a.i - b.i; return so.desc ? -r : r; });
   if (uh) list = list.filter(t => !done(t));
-  // 進度：歌所在的專輯標記聽過（含封存）就算聽過這首
-  const heard = v.items.filter(done).length, tot = v.done ? v.items.length : null;
-  const pct = !tot ? 0 : heard >= tot ? 100 : Math.min(99, Math.round(heard / tot * 100));
   const fmt = ms => ms ? `${Math.floor(ms / 60000)}:${String(Math.round(ms / 1000) % 60).padStart(2, '0')}` : '';
   const acts = (k, s) => `${s !== 'heard' ? `<button class="mini ${s === 'archived' ? 'arch' : ''}" data-arch="${esc(k)}" aria-label="封存">${I.archive}</button>` : ''}
       <button class="mini ${s === 'heard' ? 'heard' : ''}" data-heard="${esc(k)}" aria-label="已聽過">${I.check}</button>`;
@@ -1884,11 +1881,9 @@ function renderPlaylist(app) {
   app.innerHTML = `<div class="backbar"><button class="back" data-act="back">${I.back}返回</button></div>
     <div class="artist-hero">
       <div class="av sq">${p.img ? `<img src="${esc(p.img)}" alt="">` : ''}</div>
-      <div style="flex:1;min-width:0"><h2>${esc(p.name)}</h2>
-        <div class="row-between"><span class="muted small">聽過 ${heard} / ${tot ?? '—'} 首</span><b style="font-size:18px">${tot ? pct + '%' : '—'}</b></div>
-        <div class="bar"><i style="width:${pct}%"></i></div>
+      <div style="flex:1;min-width:0"><h2>${p.pin ? `<span class="pin-h" aria-label="已置頂">${pinIc}</span>` : ''}${esc(p.name)}</h2>
+        <div class="muted small">${v.total ?? p.n ?? '—'} 首</div>
         <div style="display:flex;gap:8px;align-items:center"><button class="follow-btn on" data-act="plRemove" data-id="${esc(v.id)}">已加入</button>
-          <button class="follow-btn${p.pin ? ' on' : ''}" data-act="plPin" data-id="${esc(v.id)}">${p.pin ? '已置頂' : '置頂'}</button>
           <button class="sub-link pl-stats" data-act="plStats">演出者統計 ›</button></div>
       </div>
     </div>
@@ -1913,8 +1908,10 @@ function renderPlaylist(app) {
     ${uh && v.done && v.items.length && !list.length ? '<div class="empty">全部都聽過了</div>' : ''}
     ${v.loading && !v.items.length ? '<div class="spinner"></div>' : ''}
     ${v.err ? `<div class="empty" style="padding:18px 0">${v.items.length ? '還有歌沒載入完' : '載入失敗'}<br><span class="small">${esc(v.err)}</span><br><button class="btn sm" style="margin-top:12px" data-act="plMore">重試</button></div>`
-      : !v.done && v.items.length && !(sorted || uh) ? '<div class="muted small" style="text-align:center;padding:14px 0">載入更多歌曲…</div>' : ''}
+      : !v.done && v.items.length && !(sorted || uh) ? '<div id="plMore" class="muted small" style="text-align:center;padding:14px 0">載入更多歌曲…</div>' : ''}
     ${v.done && !v.items.length ? '<div class="empty">這份清單沒有歌</div>' : ''}`;
+  const more = $('#plMore');
+  if (more && !v.loading) new IntersectionObserver((es, ob) => { if (es.some(e => e.isIntersecting)) { ob.disconnect(); loadPlPage(v); } }, { rootMargin: '400px' }).observe(more);
 }
 
 function renderSheet() {
