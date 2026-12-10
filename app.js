@@ -572,7 +572,7 @@ const gearBtn = () => `<button class="icon-btn" data-act="menu" aria-label="設�
 /* ================= 畫面 ================= */
 // 回到上一頁時恢復原本的捲動位置；返回手勢拖動時，底下要顯示上一頁的畫面
 let baseY = 0, baseSnap = null, viewShown = false;
-const APP_VER = 'v112';
+const APP_VER = 'v113';
 const pageY = () => Math.max(window.scrollY || 0, document.scrollingElement?.scrollTop || 0, document.body.scrollTop || 0);
 function onPageScroll() {
   const y = pageY();
@@ -1893,9 +1893,9 @@ function renderPlaylist(app) {
       return `<div class="card${s === 'archived' ? ' is-arch' : ''}"${t.key ? ` data-open="${esc(t.key)}"` : ''}>
         <div class="cover">${t.cover ? `<img loading="lazy" src="${esc(t.cover)}" alt="">` : '<div class="ph">♪</div>'}${t.key ? `<div class="acts">${acts(t.key, s)}</div>` : ''}</div>
         <div class="t">${esc(t.name)}</div><div class="a">${esc(t.artists)}</div></div>`; }).join('')}</div>`
-    : `<div class="alist">${list.map(t => { const s = t.key ? statusOf(t.key) : null;
+    : `<div class="alist">${list.map((t, n) => { const s = t.key ? statusOf(t.key) : null;
       return `<div class="arow${s === 'archived' ? ' is-arch' : ''}"${t.key ? ` data-open="${esc(t.key)}"` : ''}>
-        <span class="arow-no">${t.i + 1}</span>
+        <span class="arow-no">${n + 1}</span>
         <div class="arow-cover">${t.cover ? `<img loading="lazy" src="${esc(t.cover)}" alt="">` : '<div class="ph" style="font-size:20px">♪</div>'}</div>
         <div class="arow-main"><div class="arow-t">${esc(t.name)}</div><div class="arow-a">${esc(t.artists)}</div>
           <div class="arow-m">${esc(t.album || '')}${t.ms ? (t.album ? ' · ' : '') + fmt(t.ms) : ''}</div></div>
