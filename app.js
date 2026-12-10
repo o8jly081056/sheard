@@ -572,7 +572,7 @@ const gearBtn = () => `<button class="icon-btn" data-act="menu" aria-label="設�
 /* ================= 畫面 ================= */
 // 回到上一頁時恢復原本的捲動位置；返回手勢拖動時，底下要顯示上一頁的畫面
 let baseY = 0, baseSnap = null, viewShown = false;
-const APP_VER = 'v109';
+const APP_VER = 'v110';
 const pageY = () => Math.max(window.scrollY || 0, document.scrollingElement?.scrollTop || 0, document.body.scrollTop || 0);
 function onPageScroll() {
   const y = pageY();
@@ -1048,6 +1048,31 @@ async function deleteArtist(name) {
   try { localStorage.setItem(AT_KEY, JSON.stringify(artistTotals)); } catch (e) {}
   save(); scheduleSync();
   render(); toast(`已刪除「${name}」`);
+}
+// 清單分頁：長按某份清單（電腦上按右鍵）跳出選單：置頂／取消置頂、移除
+let lpFired = 0;
+(() => {
+  let t = null, x0 = 0, y0 = 0;
+  const cancel = () => { clearTimeout(t); t = null; };
+  document.addEventListener('touchstart', e => {
+    const el = e.target.closest('[data-act="plOpen"]'); if (!el || e.touches.length !== 1) return;
+    x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; cancel();
+    t = setTimeout(() => { t = null; lpFired = Date.now(); navigator.vibrate?.(10); openPlMenu(el.dataset.id); }, 500);
+  }, { passive: true });
+  document.addEventListener('touchmove', e => { if (t && Math.hypot(e.touches[0].clientX - x0, e.touches[0].clientY - y0) > 10) cancel(); }, { passive: true });
+  document.addEventListener('touchend', cancel); document.addEventListener('touchcancel', cancel);
+  document.addEventListener('contextmenu', e => {
+    const el = e.target.closest('[data-act="plOpen"]'); if (!el) return;
+    e.preventDefault(); openPlMenu(el.dataset.id);
+  });
+})();
+function openPlMenu(id) {
+  const p = myPls.find(x => x.id === id); if (!p) return;
+  state.current = null;
+  $('#sheet').innerHTML = `<div class="grab"></div><div class="sort-sheet"><div class="sort-h">${esc(p.name)}</div>
+    <button class="sort-opt" data-act="plPin" data-id="${esc(id)}"><span>${p.pin ? '取消置頂' : '置頂'}</span></button>
+    <button class="sort-opt" data-act="plRemove" data-id="${esc(id)}"><span>移除</span></button></div>`;
+  showSheet();
 }
 function closeSwipes(except) {
   document.querySelectorAll('.sw.open').forEach(el => { if (el !== except) el.classList.remove('open'); });
@@ -2022,6 +2047,7 @@ $('#importFile').onchange = async e => {
 
 /* ================= 事件 ================= */
 document.addEventListener('click', async e => {
+  if (Date.now() - lpFired < 700 && e.target.closest('[data-act="plOpen"]')) { e.preventDefault(); return; }
   const swRow = e.target.closest('.sw');
   if (swRow && !e.target.closest('.sw-del') && (swRow.dataset.justSwiped || swRow.classList.contains('open'))) { swRow.classList.remove('open'); return; }
   if (!swRow) closeSwipes();
@@ -2108,12 +2134,15 @@ document.addEventListener('click', async e => {
     case 'plUnheard': { try { localStorage.setItem(PLU_KEY, plUnheard() ? '0' : '1'); } catch (e) {} return render(); }
     case 'plPin': {
       const p = myPls.find(x => x.id === d.id); if (!p) return;
-      p.pin = p.pin ? 0 : Date.now(); saveMyPls(); toast(p.pin ? `已置頂「${p.name}」` : `已取消置頂「${p.name}」`); return render();
+      p.pin = p.pin ? 0 : Date.now(); saveMyPls(); toast(p.pin ? `已置頂「${p.name}」` : `已取消置頂「${p.name}」`);
+      if ($('#sheet.show')) { closeSheet(true); return; }
+      return render();
     }
     case 'plRemove': {
       const p = myPls.find(x => x.id === d.id); if (!p) return;
       ask({ title: `移除「${p.name}」？`, msg: '只會從 SHeard 拿掉，不會刪除 Spotify 上的清單。', ok: '移除', cancel: '取消' })
-        .then(ok => { if (!ok) return; myPls = myPls.filter(x => x.id !== p.id); saveMyPls(); goBack(); toast(`已移除「${p.name}」`); });
+        .then(ok => { if (!ok) return; myPls = myPls.filter(x => x.id !== p.id); saveMyPls(); if (state.view?.type === 'playlist') goBack(); else render(); toast(`已移除「${p.name}」`); });
+      if ($('#sheet.show')) hideSheet();
       return;
     }
     case 'sortFlip': { const st = libSt(), c = sortOf(st); db.settings.sort[st] = { key: c.key, desc: !c.desc }; save(); return render(); }
