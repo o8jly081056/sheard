@@ -144,7 +144,8 @@ const PC_KEY = 'heard.spCache', PC_MAX = 150;
 const pcache = (() => { try { return JSON.parse(localStorage.getItem(PC_KEY)) || {}; } catch (e) { return {}; } })();
 const ttlFor = path => path.startsWith('/search') ? 864e5            // 搜尋：1 天
   : /^\/artists\/[^/]+\/albums/.test(path) ? 36e5                   // 演出者作品：1 小時（完整清單另存在 artistTotals；存太久會抓不到新專輯，各頁時間不同也會漏掉頁與頁交界的專輯）
-  : /^\/(artists|albums)\//.test(path) ? 30 * 864e5 : 0;            // 演出者資料、專輯曲目：30 天
+  : /^\/(artists|albums)\//.test(path) ? 30 * 864e5
+  : /^\/playlists\/[^/]+\/items/.test(path) ? 10 * 60e3 : 0;      // 清單裡的歌：10 分鐘            // 演出者資料、專輯曲目：30 天
 const isEmptyResp = j => !j || (Array.isArray(j.items) && !j.items.length) || (j.albums && !(j.albums.items || []).length) || (j.artists && !j.name && !(j.artists.items || []).length);
 Object.keys(pcache).forEach(k => { if (isEmptyResp(pcache[k]?.j)) delete pcache[k]; });
 let pcSaveT = null;
@@ -480,6 +481,12 @@ async function syncNow(manual) {
           else if (ts === followedAt) delete db.dirty[META_FA];
           return;
         }
+        if (r.key === META_PL) {
+          const ts = Number(r.updated_at);
+          if (ts > myPlsAt) { applyRemoteMyPls(r.data?.items, ts); delete db.dirty[META_PL]; metaChanged = true; }
+          else if (ts === myPlsAt) delete db.dirty[META_PL];
+          return;
+        }
         if (r.key.startsWith('__meta:')) return;
         const k = r.key, localTs = db.albums[k]?.updatedAt ?? db.deleted[k] ?? 0, ts = Number(r.updated_at);
         if (ts > localTs) {
@@ -496,6 +503,8 @@ async function syncNow(manual) {
       ? { user_id: sbUser.id, key: k, data: { items: recentSearches }, deleted: false, updated_at: recentSearchesAt || Date.now() }
       : k === META_FA
       ? { user_id: sbUser.id, key: k, data: { items: followed }, deleted: false, updated_at: followedAt || Date.now() }
+      : k === META_PL
+      ? { user_id: sbUser.id, key: k, data: { items: myPls }, deleted: false, updated_at: myPlsAt || Date.now() }
       : db.albums[k]
       ? { user_id: sbUser.id, key: k, data: db.albums[k], deleted: false, updated_at: db.albums[k].updatedAt || Date.now() }
       : { user_id: sbUser.id, key: k, data: {}, deleted: true, updated_at: db.deleted[k] || Date.now() });
@@ -563,7 +572,7 @@ const gearBtn = () => `<button class="icon-btn" data-act="menu" aria-label="設�
 /* ================= 畫面 ================= */
 // 回到上一頁時恢復原本的捲動位置；返回手勢拖動時，底下要顯示上一頁的畫面
 let baseY = 0, baseSnap = null, viewShown = false;
-const APP_VER = 'v104';
+const APP_VER = 'v105';
 const pageY = () => Math.max(window.scrollY || 0, document.scrollingElement?.scrollTop || 0, document.body.scrollTop || 0);
 function onPageScroll() {
   const y = pageY();
@@ -598,7 +607,8 @@ function render() {
   const app = $('#app');
   if (state.view?.type === 'artist') return renderArtist(app);
   if (state.view?.type === 'archive') return renderArchive(app);
-  ({ search: renderSearch, heard: renderLib, artists: renderArtists })[state.tab](app);
+  if (state.view?.type === 'playlist') return renderPlaylist(app);
+  ({ search: renderSearch, heard: renderLib, artists: renderArtists, playlists: renderPlaylists })[state.tab](app);
 }
 
 function albumCard(a, no) {
@@ -692,6 +702,19 @@ function saveFollowed() {
   followedAt = Date.now();
   try { localStorage.setItem(FA_KEY, JSON.stringify(followed)); localStorage.setItem(FA_AT, String(followedAt)); } catch (e) {}
   db.dirty[META_FA] = 1; save(); scheduleSync();
+}
+// 加入的 Spotify 清單（只放使用者自己挑的，不是全部）；跨裝置同步（key = META_PL）
+const MP_KEY = 'heard.myPlaylists', MP_AT = 'heard.myPlaylistsAt', META_PL = '__meta:playlists';
+let myPls = (() => { try { return JSON.parse(localStorage.getItem(MP_KEY)) || []; } catch (e) { return []; } })();
+let myPlsAt = +(localStorage.getItem(MP_AT) || 0);
+function saveMyPls() {
+  myPlsAt = Date.now();
+  try { localStorage.setItem(MP_KEY, JSON.stringify(myPls)); localStorage.setItem(MP_AT, String(myPlsAt)); } catch (e) {}
+  db.dirty[META_PL] = 1; save(); scheduleSync();
+}
+function applyRemoteMyPls(items, ts) {
+  myPls = Array.isArray(items) ? items : []; myPlsAt = ts;
+  try { localStorage.setItem(MP_KEY, JSON.stringify(myPls)); localStorage.setItem(MP_AT, String(ts)); } catch (e) {}
 }
 function applyRemoteFollowed(items, ts) {
   followed = Array.isArray(items) ? items : []; followedAt = ts;
@@ -1046,7 +1069,7 @@ function goBack() {
   const y = baseSnap?.y || 0;
   state.view = null; render(); window.scrollTo(0, y);
 }
-const TAB_ORDER = ['search', 'artists', 'heard'];
+const TAB_ORDER = ['search', 'artists', 'heard', 'playlists'];
 // 每個 tab 記住自己停在哪：所在的頁面（例如某位演出者）、捲動位置、返回時要露出的上一頁
 // 切到別的 tab 再切回來會回到原處；在目前的 tab 再點一次才回到該 tab 的最上層
 const tabMem = {};
@@ -1649,6 +1672,119 @@ async function checkSaved(tracks) {
   await loadPlaylists();
   mark();
 }
+/* ================= 清單（使用者自己挑的 Spotify 清單） ================= */
+// Spotify 開發模式只開放「自己建立或共同編輯」的清單內容；別人的清單（含 Spotify 做的）讀不到歌
+const plTracksTotal = p => p?.tracks?.total ?? p?.items?.total ?? null;
+const plImg = p => p?.images?.[p.images.length - 1]?.url || p?.images?.[0]?.url || '';
+let meId = null;
+function renderPlaylists(app) {
+  app.innerHTML = `<div class="home-head"><header class="top"><div><h1>清單</h1>${myPls.length ? `<div class="sub">${myPls.length} 份清單</div>` : ''}</div>${gearBtn()}</header></div>
+    ${!spOn() ? '<div class="empty"><b>先連結 Spotify</b>連結後就能把你的 Spotify 清單加進來</div>'
+    : `${myPls.length ? `<div class="list">${myPls.map(p => `<button class="li" data-act="plOpen" data-id="${esc(p.id)}">
+        <div class="av sq">${p.img ? `<img src="${esc(p.img)}" alt="">` : '♪'}</div>
+        <div class="grow"><div class="name">${esc(p.name)}</div><div class="muted small">${p.n != null ? p.n + ' 首' : '清單'}</div></div>
+        <span class="muted">›</span></button>`).join('')}</div>`
+      : '<div class="empty"><b>還沒有加入清單</b>從你的 Spotify 清單裡挑想看的加進來</div>'}
+      <button class="btn add-pl" data-act="plPick">${I.plus || '＋'} 加入清單</button>`}`;
+}
+async function openPlPicker() {
+  state.current = null;
+  const sh = $('#sheet');
+  sh.innerHTML = '<div class="grab"></div><div class="sort-sheet"><div class="sort-h">加入清單</div><div class="spinner"></div></div>';
+  showSheet();
+  try {
+    if (!meId) meId = (await sp('/me'))?.id || null;
+    const lists = [];
+    for (let url = '/me/playlists?limit=50'; url && lists.length < 300;) {
+      const j = await sp(url); lists.push(...(j?.items || []).filter(Boolean));
+      url = j?.next ? j.next.replace('https://api.spotify.com/v1', '') : null;
+    }
+    state.plPick = lists;
+    paintPlPicker();
+  } catch (e) {
+    if (sh.classList.contains('show')) sh.querySelector('.sort-sheet').innerHTML = `<div class="sort-h">加入清單</div><div class="empty">讀不到你的清單<br><span class="small">${esc(e.message)}</span></div>`;
+  }
+}
+function paintPlPicker() {
+  const sh = $('#sheet'); if (!sh.classList.contains('show') || !state.plPick) return;
+  const added = new Set(myPls.map(p => p.id));
+  const mine = p => p.owner?.id === meId || p.collaborative;
+  const rows = state.plPick.map(p => {
+    const ok = mine(p), on = added.has(p.id), n = plTracksTotal(p);
+    return `<div class="pl-pick${ok ? '' : ' dim'}">
+      <div class="av sq">${plImg(p) ? `<img src="${esc(plImg(p))}" alt="">` : '♪'}</div>
+      <div class="grow"><div class="name">${esc(p.name)}</div><div class="muted small">${ok ? (n != null ? n + ' 首' : '') : 'Spotify 不開放讀取別人建立的清單'}</div></div>
+      ${ok ? `<button class="follow-btn${on ? ' on' : ''}" data-act="plToggle" data-id="${esc(p.id)}">${on ? '已加入' : '加入'}</button>` : ''}
+    </div>`;
+  }).join('');
+  sh.querySelector('.sort-sheet').innerHTML = `<div class="sort-h">加入清單</div>${rows || '<div class="empty">你的 Spotify 沒有清單</div>'}`;
+}
+function togglePl(id) {
+  const i = myPls.findIndex(p => p.id === id);
+  if (i >= 0) myPls.splice(i, 1);
+  else { const p = state.plPick?.find(x => x.id === id); if (!p) return; myPls.push({ id: p.id, name: p.name, img: plImg(p), n: plTracksTotal(p) }); }
+  saveMyPls(); paintPlPicker();
+  if (state.tab === 'playlists' && !state.view) render();
+}
+// 清單頁：一次只抓 50 首，捲到底才抓下一批（10,000 首的清單也不會一次打一堆請求）
+async function loadPlPage(v, fresh) {
+  if (v.loading || v.done) return;
+  v.loading = true;
+  const off = v.items.length, path = `/playlists/${v.id}/items?limit=50&offset=${off}`;
+  try {
+    if (fresh) { cache.delete(path); delete pcache[path]; }
+    const j = await spCached(path);
+    (j?.items || []).forEach(it => {
+      const tr = it?.item || it?.track; if (!tr || tr.type === 'episode') return;
+      const al = tr.album?.id ? fromSpotify(tr.album) : null;
+      if (al) remember([al]);
+      v.items.push({ id: tr.id || '', name: tr.name || '', artists: (tr.artists || []).map(a => a.name).join('、'), ms: tr.duration_ms || 0,
+        cover: al?.cover || '', key: al ? albumKey(al) : '' });
+    });
+    if (j?.total != null) v.total = j.total;
+    v.done = !j?.next || !(j?.items || []).length;
+    v.err = '';
+    const p = myPls.find(x => x.id === v.id);
+    if (p && v.total != null && p.n !== v.total) { p.n = v.total; saveMyPls(); }
+  } catch (e) { v.err = e.message || '載入失敗'; }
+  v.loading = false;
+  if (state.view === v && !$('#sheet.show')) render();
+}
+async function refreshPlaylist(v) {
+  if (!spOn()) return '尚未連結 Spotify';
+  for (let o = 0; o < v.items.length + 50; o += 50) { const p = `/playlists/${v.id}/items?limit=50&offset=${o}`; cache.delete(p); delete pcache[p]; }
+  v.items = []; v.done = false; v.total = null;
+  await loadPlPage(v, true);
+  return v.err || '清單已更新';
+}
+function renderPlaylist(app) {
+  const v = state.view, p = myPls.find(x => x.id === v.id) || { name: v.name || '清單' };
+  if (!v.items) { v.items = []; if (spOn()) loadPlPage(v); }
+  const fmt = ms => ms ? `${Math.floor(ms / 60000)}:${String(Math.round(ms / 1000) % 60).padStart(2, '0')}` : '';
+  app.innerHTML = `<div class="backbar"><button class="back" data-act="back">${I.back}返回</button></div>
+    <div class="artist-hero">
+      <div class="av sq big">${p.img ? `<img src="${esc(p.img)}" alt="">` : ''}</div>
+      <div style="flex:1;min-width:0"><h2>${esc(p.name)}</h2>
+        <div class="muted small">${v.total ?? p.n ?? '—'} 首</div>
+        <button class="follow-btn on" data-act="plRemove" data-id="${esc(v.id)}">移除</button></div>
+    </div>
+    <div class="alist">${v.items.map((t, i) => {
+      const s = t.key ? statusOf(t.key) : null;
+      return `<div class="arow${t.key ? '' : ' no-open'}"${t.key ? ` data-open="${esc(t.key)}"` : ''}>
+        <span class="arow-no">${i + 1}</span>
+        <div class="arow-cover">${t.cover ? `<img loading="lazy" src="${esc(t.cover)}" alt="">` : '<div class="ph" style="font-size:20px">♪</div>'}</div>
+        <div class="arow-main"><div class="arow-t">${esc(t.name)}</div><div class="arow-a">${esc(t.artists)}</div></div>
+        ${isDone(s) ? `<span class="pl-heard" aria-label="這張專輯已聽過">${I.check}</span>` : ''}
+        <em class="muted small" style="font-style:normal">${fmt(t.ms)}</em>
+      </div>`; }).join('')}</div>
+    ${v.loading ? '<div class="spinner"></div>' : ''}
+    ${v.err ? `<div class="empty" style="padding:18px 0">載入失敗<br><span class="small">${esc(v.err)}</span><br><button class="btn sm" style="margin-top:12px" data-act="plMore">重試</button></div>`
+      : !v.done && !v.loading && v.items.length ? '<div id="plMore" class="muted small" style="text-align:center;padding:16px 0">載入更多…</div>' : ''}
+    ${v.done && !v.items.length ? '<div class="empty">這份清單沒有歌</div>' : ''}`;
+  const more = $('#plMore');
+  if (more) new IntersectionObserver((es, ob) => { if (es.some(e => e.isIntersecting)) { ob.disconnect(); loadPlPage(v); } }, { rootMargin: '400px' }).observe(more);
+}
+
 function renderSheet() {
   const k = state.current; const saved = db.albums[k]; const a = saved || seen.get(k); if (!a) return;
   const keepImg = $('#sheet .detail-cover img');
@@ -1729,6 +1865,7 @@ function openMenu() {
     Object.keys(db.albums).forEach(k => db.dirty[k] = 1); // 第一次登入：把本機全部推上去
     if (recentSearchesAt) db.dirty[META_RS] = 1;
     if (followedAt) db.dirty[META_FA] = 1;
+    if (myPlsAt) db.dirty[META_PL] = 1;
     Object.keys(db.deleted).forEach(k => db.dirty[k] = 1);
     save(); toast('✓ 已登入，開始同步'); openMenu(); await syncNow(); if ($('#sheet').classList.contains('show')) openMenu();
   };
@@ -1856,6 +1993,16 @@ document.addEventListener('click', async e => {
     case 'archive': hideSheet(); state.archQ = ''; state.archFilter = null; state.view = { type: 'archive' }; window.scrollTo(0, 0); return render();
     case 'sortMenu': return openSortMenu();
     case 'months': return openMonths();
+    case 'plPick': if (!spOn()) return toast('請先連結 Spotify'); return openPlPicker();
+    case 'plToggle': return togglePl(d.id);
+    case 'plOpen': { const p = myPls.find(x => x.id === d.id); if (!p) return; state.view = { type: 'playlist', id: p.id, name: p.name }; window.scrollTo(0, 0); return render(); }
+    case 'plMore': if (state.view?.type === 'playlist') { state.view.err = ''; loadPlPage(state.view); } return;
+    case 'plRemove': {
+      const p = myPls.find(x => x.id === d.id); if (!p) return;
+      ask({ title: `移除「${p.name}」？`, msg: '只會從 SHeard 拿掉，不會刪除 Spotify 上的清單。', ok: '移除', cancel: '取消' })
+        .then(ok => { if (!ok) return; myPls = myPls.filter(x => x.id !== p.id); saveMyPls(); goBack(); toast(`已移除「${p.name}」`); });
+      return;
+    }
     case 'sortFlip': { const st = libSt(), c = sortOf(st); db.settings.sort[st] = { key: c.key, desc: !c.desc }; save(); return render(); }
     case 'manual': return openManual();
     case 'export': return exportData();
@@ -1880,7 +2027,7 @@ $('#scrim').addEventListener('touchmove', e => e.preventDefault(), { passive: fa
   ptr.id = 'ptr'; ptr.innerHTML = '<div class="ptr-ic"></div>';
   document.body.appendChild(ptr);
   const app = () => $('#app');
-  const ok = () => (!state.view || state.view.type === 'artist') && (state.tab !== 'search' || state.view || (!state.searchFocus && !state.results && !state.q))
+  const ok = () => (!state.view || state.view.type === 'artist' || state.view.type === 'playlist') && (state.tab !== 'search' || state.view || (!state.searchFocus && !state.results && !state.q))
     && !(document.activeElement && document.activeElement.tagName === 'INPUT')
     && !$('#sheet').classList.contains('show') && !document.querySelector('.dialog');
   const paint = (d, anim) => {
@@ -1920,8 +2067,11 @@ $('#scrim').addEventListener('touchmove', e => e.preventDefault(), { passive: fa
     const syncMsg = () => !sbUser ? '' : state.syncErr ? '同步失敗：' + state.syncErr : '已同步';
     try {
       const av = state.view?.type === 'artist' ? state.view : null;
+      const pv = state.view?.type === 'playlist' ? state.view : null;
       if (av) {
         msg = await refreshOneArtist(av);
+      } else if (pv) {
+        msg = await refreshPlaylist(pv);
       } else if (tab === 'search') {
         if (spOn() && spLoading) await spLoading.catch(() => {});   // 先等前一次抓完，再強制重抓一次最新的
         await Promise.allSettled([spOn() ? loadSpotifyHome(true) : null, sync()]);
@@ -1941,7 +2091,7 @@ $('#scrim').addEventListener('touchmove', e => e.preventDefault(), { passive: fa
     if (Date.now() - t0 < 500) await new Promise(r => setTimeout(r, 500 - (Date.now() - t0)));
     ptr.classList.remove('busy'); busy = false; paint(0, true);
     if (state.tab !== tab) return;
-    if (state.view) { if (state.view.type === 'artist' && !$('#sheet.show')) render(); return; }
+    if (state.view) { if ((state.view.type === 'artist' || state.view.type === 'playlist') && !$('#sheet.show')) render(); return; }
     if (tab === 'search') { if (!state.results) updateSearchBody(); } else render();
   };
   document.addEventListener('touchend', end); document.addEventListener('touchcancel', end);
