@@ -584,7 +584,7 @@ const gearBtn = () => `<button class="icon-btn" data-act="menu" aria-label="設�
 /* ================= 畫面 ================= */
 // 回到上一頁時恢復原本的捲動位置；返回手勢拖動時，底下要顯示上一頁的畫面
 let baseY = 0, baseSnap = null, viewShown = false;
-const APP_VER = 'v116';
+const APP_VER = 'v117';
 const pageY = () => Math.max(window.scrollY || 0, document.scrollingElement?.scrollTop || 0, document.body.scrollTop || 0);
 function onPageScroll() {
   const y = pageY();
@@ -1611,7 +1611,7 @@ async function renderArtist(app) {
       <div style="flex:1;min-width:0"><h2>${esc(v.name)}</h2>
         <div class="row-between"><span class="muted small">聽過 ${heard} / ${totalN} 首</span><b style="font-size:18px">${st ? pct + '%' : '—'}</b></div>
         <div class="bar"><i style="width:${pct}%"></i></div>
-        ${(() => {   // 收藏：跟進度條刻意用不同樣式（藍色圓圈打勾＋文字，沒有進度條）
+        ${(() => {   // 收藏：跟進度條刻意用不同樣式（綠色圓圈打勾＋文字，沒有進度條）
           if (!myPls.length || !spOn()) return '';
           const c = collectedFor(v.id), tn = st ? st.total : 0;
           return `<div class="coll">${I.collIc}<span>收藏 ${c ?? '—'} 首${c != null && tn ? ` · 佔 ${Math.min(100, Math.round(c / tn * 100))}%` : ''}</span></div>`;
