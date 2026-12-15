@@ -247,7 +247,7 @@ async function artistAlbums(id, name, onPage, groups = 'album,single') {
       let mk = '&market=from_token';
       // Spotify 的已知問題：一次要「專輯,單曲」兩種時，翻頁會漏掉作品（尤其排在後面的單曲和迷你專輯）。
       // 所以每一種分開抓、各自翻到底，再合在一起
-      const gl = groups.split(',');
+      const gl = groups.split(','), gtot = {};
       for (let gi = 0; gi < gl.length && !apiErr; gi++) {
       const grp = gl[gi];
       if (gi) await sleep(1500);
@@ -263,7 +263,7 @@ async function artistAlbums(id, name, onPage, groups = 'album,single') {
         const items = (j?.items || []).filter(Boolean), tot = j?.total ?? 0;
         if (gi === 0 && off === 0 && mk && !items.length && !tot) { mk = ''; off -= 10; continue; }
         items.forEach(al => { if (!al.album_group) al.album_group = grp; });
-        out.push(...items); st.pages++; st.api += items.length; if (off === 0) st.total = (st.total || 0) + (j?.total ?? 0);
+        out.push(...items); st.pages++; st.api += items.length; if (off === 0) { st.total = (st.total || 0) + (j?.total ?? 0); gtot[grp] = j?.total ?? 0; }
         // Spotify 會把這個地區不能聽的作品從頁面裡拿掉，所以某一頁可能不滿 10 張、甚至是空的，但後面還有；
         // 以前遇到空頁就停，排在最後面的單曲和迷你專輯就會漏掉 → 改成照 total 翻到底
         if (off + 10 >= tot && !j?.next) break;
@@ -271,12 +271,23 @@ async function artistAlbums(id, name, onPage, groups = 'album,single') {
         if (net) await sleep(1500);   // 翻頁放慢，避免短時間太多請求被 Spotify 限流
       }
       }
-      if (!apiErr && out.length) return logDisc(st, out, Object.assign(finish(), { src: 'api' }), apiErr);   // 完整清單；回傳空的才改用搜尋
+      // tot：每一種（專輯／單曲）Spotify 回報的總數；之後只要比這兩個數字就知道有沒有出新作品
+      if (!apiErr && out.length) return logDisc(st, out, Object.assign(finish(), { src: 'api', tot: mk ? gtot : null }), apiErr);   // 完整清單；回傳空的才改用搜尋
     }
     // 只用 Spotify 的演出者作品端點（跟原生 App 的分頁一樣完整）；不再用搜尋拼湊：拼出來的不完整，又會一次打很多次搜尋被限流
     if (apiErr && !out.length) throw apiErr;
     return finish(apiErr);
   } finally { discBusy--; }
+}
+// 有沒有出新作品：每一種各問一次總數（每次只拿 1 筆，很省），跟上次完整抓的總數一樣就不用重抓整份
+async function sameTotals(id, tot) {
+  const gs = Object.keys(tot || {}); if (!gs.length) return false;
+  for (let i = 0; i < gs.length; i++) {
+    if (i) await sleep(1500);
+    const j = await sp(`/artists/${id}/albums?include_groups=${gs[i]}&market=from_token&limit=1&offset=0`);
+    if ((j?.total ?? -1) !== tot[gs[i]]) return false;
+  }
+  return true;
 }
 async function resolveArtistId(name) {
   const j = await spCached(`/search?type=artist&limit=10&q=${encodeURIComponent(name)}`);
@@ -551,6 +562,7 @@ function chipBar(scope, opts, sel, style = '') {
 }
 
 const I = {
+  bookmark: '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M6 2.5h12a1 1 0 0 1 1 1V21a.6.6 0 0 1-.95.5L12 17.3l-6.05 4.2A.6.6 0 0 1 5 21V3.5a1 1 0 0 1 1-1z"/></svg>',
   check: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5 9 17.5 19 6.5"/></svg>',
   plus: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
   mark: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h12v17l-6-4-6 4z"/></svg>',
@@ -572,7 +584,7 @@ const gearBtn = () => `<button class="icon-btn" data-act="menu" aria-label="設�
 /* ================= 畫面 ================= */
 // 回到上一頁時恢復原本的捲動位置；返回手勢拖動時，底下要顯示上一頁的畫面
 let baseY = 0, baseSnap = null, viewShown = false;
-const APP_VER = 'v114';
+const APP_VER = 'v115';
 const pageY = () => Math.max(window.scrollY || 0, document.scrollingElement?.scrollTop || 0, document.body.scrollTop || 0);
 function onPageScroll() {
   const y = pageY();
@@ -715,6 +727,46 @@ function saveMyPls() {
 function applyRemoteMyPls(items, ts) {
   myPls = Array.isArray(items) ? items : []; myPlsAt = ts;
   try { localStorage.setItem(MP_KEY, JSON.stringify(myPls)); localStorage.setItem(MP_AT, String(ts)); } catch (e) {}
+}
+// 收藏：歌出現在「清單」分頁加入的清單裡就算收藏。記每份清單的歌 id 與演出者 id（清單沒變就不重抓）
+const PA_KEY = 'heard.plArt';
+let plArt = (() => { try { return JSON.parse(localStorage.getItem(PA_KEY)) || {}; } catch (e) { return {}; } })();
+const savePlArt = () => { try { localStorage.setItem(PA_KEY, JSON.stringify(plArt)); } catch (e) {} };
+let plArtBusy = false;
+async function syncPlArt() {
+  if (plArtBusy || !spOn() || !myPls.length) return;
+  plArtBusy = true;
+  try {
+    for (const p of [...myPls]) {
+      const old = plArt[p.id];
+      if (old && Date.now() - old.at < 10 * 60e3) continue;
+      let snap = null;
+      try { snap = (await sp(`/playlists/${p.id}?fields=snapshot_id`))?.snapshot_id || null; } catch (e) {}
+      // 清單沒改過（snapshot 一樣）就不重抓；問不到 snapshot 時 6 小時內也不重抓
+      if (old && (snap ? old.snap === snap : Date.now() - old.got < 6 * 36e5)) { old.at = Date.now(); savePlArt(); continue; }
+      const t = [];
+      for (let off = 0; off < 10000; off += 50) {
+        const j = await sp(`/playlists/${p.id}/items?limit=50&offset=${off}`);
+        (j?.items || []).forEach(it => { const tr = it?.item || it?.track; if (tr?.id && tr.type !== 'episode') t.push([tr.id, (tr.artists || []).map(a => a.id).filter(Boolean).join(',')]); });
+        if (!j?.next) break;
+        await sleep(500);
+      }
+      plArt[p.id] = { snap, at: Date.now(), got: Date.now(), t };
+      savePlArt();
+    }
+    Object.keys(plArt).forEach(id => { if (!myPls.some(p => p.id === id)) delete plArt[id]; });
+    savePlArt();
+  } catch (e) { console.warn('plArt', e); }
+  finally { plArtBusy = false; }
+  if (state.view?.type === 'artist' && !$('#sheet.show')) render();
+}
+// 這位演出者有幾首歌在加入的清單裡（同一首歌在好幾份清單只算一次）；還沒整理好回傳 null
+function collectedFor(artistId) {
+  if (!isSpId(artistId) || !myPls.length) return null;
+  if (myPls.some(p => !plArt[p.id])) return null;
+  const s = new Set();
+  myPls.forEach(p => plArt[p.id].t.forEach(([tid, a]) => { if (a.split(',').includes(artistId)) s.add(tid); }));
+  return s.size;
 }
 function applyRemoteFollowed(items, ts) {
   followed = Array.isArray(items) ? items : []; followedAt = ts;
@@ -1232,7 +1284,7 @@ function switchTab(t) {
 /* 演出者完整作品數的快取（只存在這台裝置），讓演出者列表不用點進去就能看到聽過百分比 */
 try { localStorage.removeItem('heard.artistTotals'); } catch (e) {}
 try { ['heard.artistTotals2', 'heard.artistTotals3'].forEach(k => localStorage.removeItem(k)); } catch (e) {}
-const AT_KEY = 'heard.artistTotals4', AT_TTL = 3 * 864e5;
+const AT_KEY = 'heard.artistTotals4', AT_TTL = 12 * 36e5;   // 每 12 小時檢查一次有沒有新作品
 // 用搜尋拼湊的進度可能不完整，6 小時後就重新用完整清單算
 const atStale = c => !c || Date.now() - c.at > (c.src === 'search' ? 6 * 36e5 : AT_TTL);
 const artistTotals = (() => { try { const t = JSON.parse(localStorage.getItem(AT_KEY)) || {}; Object.keys(t).forEach(k => { if (!t[k]?.keys?.length) delete t[k]; }); return t; } catch (e) { return {}; } })();
@@ -1273,7 +1325,8 @@ function setArtistTotal(name, id, albums, img) {
   }
   // list：完整作品清單也存在手機上，打開演出者頁直接顯示、Spotify 限流時也看得到
   const list = albums.map(({ id: aid, spotifyId, title, artist, artistId, date, type, year, tracks, cover, kx }) => ({ id: aid, spotifyId, title, artist, artistId, date, type, year, tracks, cover, ...(kx ? { kx } : {}) }));
-  artistTotals[norm(name)] = { id, keys: albums.map(albumKey), list, at: Date.now(), src: albums.src || 'api', img: img ?? (prev?.id === id ? prev?.img : '') ?? '' };
+  artistTotals[norm(name)] = { id, keys: albums.map(albumKey), list, at: Date.now(), src: albums.src || 'api', img: img ?? (prev?.id === id ? prev?.img : '') ?? '',
+    ...(albums.tot ? { tot: albums.tot } : {}) };
   try { localStorage.setItem(AT_KEY, JSON.stringify(artistTotals)); } catch (e) {}
 }
 // 演出者列表與演出者頁共用：同一位演出者用同一個 Spotify id、同一套算法，數字才會一致
@@ -1299,7 +1352,7 @@ function artistProgress(name) {
   const c = artistTotals[norm(name)]; if (!c) return null;
   return statsFor(name, c.keys);
 }
-const atQueue = new Set(); let atRunning = 0, atRenderT = null, atDone = 0, atLimit = 8, atGap = 10000;
+const atQueue = new Set(); let atRunning = 0, atRenderT = null, atDone = 0, atLimit = 60, atGap = 10000;
 function queueArtistTotal(name, id) {
   const c = artistTotals[norm(name)];
   if (!spOn() || (c && !needCheck(c) && c.img !== undefined && !freshKeys.has(name))) return;
@@ -1334,7 +1387,18 @@ async function pumpArtistTotals() {
         const rid = rowArtistId(name);
         const id = isSpId(rid) ? rid : await resolveArtistId(name);
         if (freshKeys.has(name) && id) freshKeys.add(id);
-        const albums = id ? await artistAlbums(id, null) : null;   // 背景只用完整作品端點，不用搜尋拼湊
+        // 先用很省的方式問總數有沒有變；沒變就只更新檢查時間，有變（出新作品）才重抓整份
+        const c0 = artistTotals[norm(name)];
+        let albums = null;
+        if (id && c0?.tot && c0.id === id && c0.src === 'api' && !c0.rc && !freshKeys.has(name) && await sameTotals(id, c0.tot)) {
+          c0.at = Date.now(); try { localStorage.setItem(AT_KEY, JSON.stringify(artistTotals)); } catch (e) {}
+        } else {
+          // 總數變了（有新作品）就不能用快取的舊頁面，要直接向 Spotify 重抓
+          const force = !!(id && c0?.tot && !freshKeys.has(id));
+          if (force) freshKeys.add(id);
+          try { albums = id ? await artistAlbums(id, null) : null; }   // 背景只用完整作品端點，不用搜尋拼湊
+          finally { if (force) freshKeys.delete(id); }
+        }
         if (freshKeys.has(name)) { freshKeys.delete(name); freshKeys.delete(id); freshKeys.delete(encodeURIComponent(name)); }
         const img = id ? await artistImage(id, name).catch(() => '') : '';
         // 如果這段時間使用者已經點進演出者頁更新過，就不要覆蓋
@@ -1547,6 +1611,11 @@ async function renderArtist(app) {
       <div style="flex:1;min-width:0"><h2>${esc(v.name)}</h2>
         <div class="row-between"><span class="muted small">聽過 ${heard} / ${totalN} 首</span><b style="font-size:18px">${st ? pct + '%' : '—'}</b></div>
         <div class="bar"><i style="width:${pct}%"></i></div>
+        ${(() => {   // 收藏：跟進度條刻意用不同樣式（藍色書籤圖示＋文字，沒有進度條）
+          if (!myPls.length || !spOn()) return '';
+          const c = collectedFor(v.id), tn = st ? st.total : 0;
+          return `<div class="coll">${I.bookmark}<span>收藏 ${c ?? '—'} 首${c != null && tn ? ` · 佔 ${Math.min(100, Math.round(c / tn * 100))}%` : ''}</span></div>`;
+        })()}
         ${(() => { const inList = inArtistList(v.name);
           return `<button class="follow-btn${inList ? ' on' : ''}" data-act="follow">${inList ? '已加入' : '加入'}</button>`; })()}
       </div>
@@ -1785,7 +1854,7 @@ function togglePl(id) {
   const i = myPls.findIndex(p => p.id === id);
   if (i >= 0) myPls.splice(i, 1);
   else { const p = state.plPick?.find(x => x.id === id); if (!p) return; myPls.push({ id: p.id, name: p.name, img: plImg(p), n: plTracksTotal(p), at: Date.now() }); }
-  saveMyPls(); paintPlPicker();
+  saveMyPls(); paintPlPicker(); setTimeout(syncPlArt, 1500);
   if (state.tab === 'playlists' && !state.view) render();
 }
 // 清單頁：一次只抓 50 首，捲到底才抓下一批（10,000 首的清單也不會一次打一堆請求）
@@ -1859,6 +1928,7 @@ async function refreshPlaylist(v) {
   if (!spOn()) return '尚未連結 Spotify';
   for (let o = 0; o < v.items.length + 50; o += 50) { const p = `/playlists/${v.id}/items?limit=50&offset=${o}`; cache.delete(p); delete pcache[p]; }
   v.items = []; v.done = false; v.total = null; delete plData[v.id];
+  if (plArt[v.id]) { plArt[v.id].at = 0; plArt[v.id].snap = null; plArt[v.id].got = 0; setTimeout(syncPlArt, 3000); }
   await loadPlPage(v, true);
   return v.err || '清單已更新';
 }
@@ -2148,7 +2218,8 @@ document.addEventListener('click', async e => {
   }
 });
 // 每次切回 App：同步資料，並重新抓 Spotify 最近播放
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { syncNow(); if (spOn() && Date.now() - (state.sp.loadedAt || 0) > 30000) loadSpotifyHome(true); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { syncNow(); if (spOn() && Date.now() - (state.sp.loadedAt || 0) > 30000) loadSpotifyHome(true); setTimeout(syncPlArt, 8000); } });
+setTimeout(syncPlArt, 8000);
 $('#scrim').onclick = () => closeSheet();
 // 面板打開時，在背景遮罩上滑動不會捲動底下的頁面
 $('#scrim').addEventListener('touchmove', e => e.preventDefault(), { passive: false });
